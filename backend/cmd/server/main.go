@@ -1,0 +1,86 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/config"
+	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/database"
+	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/handlers"
+)
+
+func main() {
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	if err := run(logger); err != nil {
+		logger.Error("server stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run(logger *slog.Logger) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("load configuration: %w", err)
+	}
+
+	gin.SetMode(cfg.GinMode)
+
+	startupCtx, cancelStartup := context.WithTimeout(context.Background(), 5*time.Second)
+	pool, err := database.NewPool(startupCtx, cfg.DatabaseURL)
+	cancelStartup()
+	if err != nil {
+		return fmt.Errorf("connect to database: %w", err)
+	}
+	defer pool.Close()
+
+	router := gin.New()
+	router.Use(gin.Logger(), gin.Recovery())
+	router.GET("/health", handlers.Health)
+
+	server := &http.Server{
+		Addr:              ":" + cfg.ServerPort,
+		Handler:           router,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+
+	serverErr := make(chan error, 1)
+	go func() {
+		logger.Info("HTTP server listening", "port", cfg.ServerPort)
+		err := server.ListenAndServe()
+		if !errors.Is(err, http.ErrServerClosed) {
+			serverErr <- err
+			return
+		}
+		serverErr <- nil
+	}()
+
+	shutdownCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	select {
+	case err := <-serverErr:
+		if err != nil {
+			return fmt.Errorf("serve HTTP: %w", err)
+		}
+		return nil
+	case <-shutdownCtx.Done():
+		logger.Info("shutting down HTTP server")
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := server.Shutdown(ctx); err != nil {
+			return fmt.Errorf("shut down HTTP server: %w", err)
+		}
+		if err := <-serverErr; err != nil {
+			return fmt.Errorf("serve HTTP: %w", err)
+		}
+		return nil
+	}
+}

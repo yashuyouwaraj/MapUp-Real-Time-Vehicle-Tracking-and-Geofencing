@@ -1,0 +1,12 @@
+# Environment files
+.env
+
+# Go build and test output
+/backend/bin/
+/backend/coverage.out
+/backend/coverage.html
+
+# Editor and operating-system files
+.DS_Store
+Thumbs.db
+.vscode/
