@@ -14,7 +14,9 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/config"
 	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/database"
+	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/geofence"
 	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/handlers"
+	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/repository"
 )
 
 func main() {
@@ -44,6 +46,11 @@ func run(logger *slog.Logger) error {
 	router := gin.New()
 	router.Use(gin.Logger(), gin.Recovery())
 	router.GET("/health", handlers.Health)
+	geofenceRepository := repository.NewGeofenceRepository(pool)
+	geofenceService := geofence.NewService(geofenceRepository)
+	geofenceHandler := handlers.NewGeofenceHandler(geofenceService, logger)
+	router.POST("/geofences", geofenceHandler.Create)
+	router.GET("/geofences", geofenceHandler.List)
 
 	server := &http.Server{
 		Addr:              ":" + cfg.ServerPort,
