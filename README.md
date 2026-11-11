@@ -581,6 +581,25 @@ These are not required but will be considered favorably:
 
 - [PostGIS Documentation](https://postgis.net/documentation/)
 
+## Local API and WebSocket demo
+
+Start the normal development PostgreSQL service and Go API, then run from the
+`backend` directory:
+
+```powershell
+go run ./cmd/demo -seed-only
+go run ./cmd/demo
+```
+
+The seed-only command creates or reuses the clearly named demo vehicle,
+delivery-zone geofence, and entry/exit alert rule through the REST API. It
+refuses to overwrite a conflicting record. The full workflow also reports
+outside, inside, repeated-inside, and outside locations, then verifies
+violations and WebSocket alerts. Each full run intentionally adds two
+transition records; neither command deletes or resets database data. The API
+defaults to `http://127.0.0.1:8080`; set `MAPUP_API_BASE_URL` when the local API
+uses a different address.
+
 ---
 
 ## ❓ Questions?

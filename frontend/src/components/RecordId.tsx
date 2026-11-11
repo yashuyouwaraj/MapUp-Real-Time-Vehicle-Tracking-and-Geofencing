@@ -11,7 +11,6 @@ export function RecordId({ value }: { value: string }) {
         className="mono-id record-id"
         tabIndex={0}
         aria-label={`Full ID: ${value}`}
-        title={value}
       >
         {label}
       </Typography>
