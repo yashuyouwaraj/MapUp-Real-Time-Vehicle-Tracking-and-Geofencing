@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -23,6 +24,8 @@ import (
 	websockethub "github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/websocket"
 )
 
+const requestStartedAtKey = "request_started_at"
+
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	if err := run(logger); err != nil {
@@ -40,15 +43,14 @@ func run(logger *slog.Logger) error {
 	gin.SetMode(cfg.GinMode)
 
 	startupCtx, cancelStartup := context.WithTimeout(context.Background(), 5*time.Second)
-	pool, err := database.NewPool(startupCtx, cfg.DatabaseURL)
+	pool, err := database.NewPool(startupCtx, cfg.DatabaseURL, cfg.DatabaseConnectTimeout)
 	cancelStartup()
 	if err != nil {
 		return fmt.Errorf("connect to database: %w", err)
 	}
 	defer pool.Close()
 
-	router := gin.New()
-	router.Use(gin.Logger(), gin.Recovery())
+	router := newRouter(logger, cfg.RequestTimeout)
 	router.GET("/health", handlers.Health)
 	router.GET("/ready", handlers.Readiness(pool))
 	geofenceRepository := repository.NewGeofenceRepository(pool)
@@ -141,4 +143,60 @@ func run(logger *slog.Logger) error {
 		}
 		return nil
 	}
+}
+
+func newRouter(logger *slog.Logger, requestTimeout time.Duration) *gin.Engine {
+	router := gin.New()
+	router.HandleMethodNotAllowed = true
+	router.Use(
+		gin.CustomRecoveryWithWriter(io.Discard, func(c *gin.Context, recovered any) {
+			logger.Error(
+				"recovered from HTTP handler panic",
+				"panic_type", fmt.Sprintf("%T", recovered),
+				"path", c.Request.URL.Path,
+			)
+			if !c.Writer.Written() {
+				handlers.WriteAPIError(
+					c,
+					http.StatusInternalServerError,
+					"internal server error",
+					requestStartedAt(c),
+				)
+			}
+			c.Abort()
+		}),
+		gin.Logger(),
+		requestContextMiddleware(requestTimeout),
+	)
+	router.NoRoute(func(c *gin.Context) {
+		handlers.WriteAPIError(c, http.StatusNotFound, "not found", requestStartedAt(c))
+	})
+	router.NoMethod(func(c *gin.Context) {
+		handlers.WriteAPIError(c, http.StatusMethodNotAllowed, "method not allowed", requestStartedAt(c))
+	})
+	return router
+}
+
+func requestContextMiddleware(requestTimeout time.Duration) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Set(requestStartedAtKey, time.Now())
+		if c.Request.URL.Path == "/ws/alerts" {
+			c.Next()
+			return
+		}
+
+		ctx, cancel := context.WithTimeout(c.Request.Context(), requestTimeout)
+		defer cancel()
+		c.Request = c.Request.WithContext(ctx)
+		c.Next()
+	}
+}
+
+func requestStartedAt(c *gin.Context) time.Time {
+	if value, exists := c.Get(requestStartedAtKey); exists {
+		if startedAt, ok := value.(time.Time); ok {
+			return startedAt
+		}
+	}
+	return time.Now()
 }

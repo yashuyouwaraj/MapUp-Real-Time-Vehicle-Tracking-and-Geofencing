@@ -600,6 +600,25 @@ transition records; neither command deletes or resets database data. The API
 defaults to `http://127.0.0.1:8080`; set `MAPUP_API_BASE_URL` when the local API
 uses a different address.
 
+## Production runtime configuration
+
+The root `.env.example` contains local development defaults. Configure production
+values through the deployment platform's secret and environment-variable
+mechanism, not by committing an environment file:
+
+```text
+GIN_MODE=release
+DATABASE_URL=postgres://APP_USER:URL_ENCODED_PASSWORD@DB_HOST:5432/DB_NAME?sslmode=verify-full
+DATABASE_CONNECT_TIMEOUT=5s
+REQUEST_TIMEOUT=15s
+```
+
+Use the database provider's CA settings when required. The database connection
+timeout bounds new PostgreSQL connections; the request timeout bounds REST
+handler/database contexts. `/ws/alerts` is deliberately excluded from that
+request deadline so long-lived WebSocket connections remain open. The server
+does not set a global write timeout for the same reason.
+
 ---
 
 ## ❓ Questions?

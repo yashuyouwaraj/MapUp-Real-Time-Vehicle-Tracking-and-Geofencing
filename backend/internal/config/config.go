@@ -4,14 +4,17 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
 
 type Config struct {
-	DatabaseURL string
-	ServerPort  string
-	GinMode     string
+	DatabaseURL            string
+	ServerPort             string
+	GinMode                string
+	DatabaseConnectTimeout time.Duration
+	RequestTimeout         time.Duration
 }
 
 func Load() (Config, error) {
@@ -23,6 +26,16 @@ func Load() (Config, error) {
 
 	if cfg.DatabaseURL == "" {
 		return Config{}, fmt.Errorf("DATABASE_URL is required")
+	}
+
+	var err error
+	cfg.DatabaseConnectTimeout, err = durationFromEnv("DATABASE_CONNECT_TIMEOUT", 5*time.Second)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.RequestTimeout, err = durationFromEnv("REQUEST_TIMEOUT", 15*time.Second)
+	if err != nil {
+		return Config{}, err
 	}
 
 	port, err := strconv.Atoi(cfg.ServerPort)
@@ -37,6 +50,19 @@ func Load() (Config, error) {
 	}
 
 	return cfg, nil
+}
+
+func durationFromEnv(key string, fallback time.Duration) (time.Duration, error) {
+	value := os.Getenv(key)
+	if value == "" {
+		return fallback, nil
+	}
+
+	duration, err := time.ParseDuration(value)
+	if err != nil || duration <= 0 {
+		return 0, fmt.Errorf("%s must be a positive duration", key)
+	}
+	return duration, nil
 }
 
 func envOrDefault(key, fallback string) string {

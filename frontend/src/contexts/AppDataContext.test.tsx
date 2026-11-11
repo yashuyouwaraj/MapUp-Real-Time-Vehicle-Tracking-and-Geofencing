@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it } from 'vitest'
 import { AppDataProvider, useAppData } from './AppDataContext'
 import type { LiveAlert } from '../types/api'
 
@@ -15,20 +15,46 @@ const alert: LiveAlert = {
 
 function AlertProbe() {
   const { alerts, addAlert } = useAppData()
+  const receiveMany = () => {
+    for (let index = 0; index <= 500; index += 1) {
+      addAlert({ ...alert, event_id: `event-${index}` })
+    }
+  }
   return (
     <>
       <button onClick={() => addAlert(alert)}>Receive event</button>
       <button onClick={() => addAlert({ ...alert })}>Receive duplicate</button>
-      <output>{alerts.length}</output>
+      <button onClick={receiveMany}>Receive many</button>
+      <button onClick={() => addAlert({ ...alert, event_id: 'event-0' })}>Replay oldest</button>
+      <button onClick={() => addAlert({ ...alert, event_id: 'event-500' })}>Replay recent</button>
+      <output aria-label="Alert count">{alerts.length}</output>
+      <output aria-label="Event IDs">{alerts.map((item) => item.event_id).join(',')}</output>
     </>
   )
 }
 
 describe('AppDataProvider', () => {
+  afterEach(cleanup)
+
   it('deduplicates replayed event IDs', () => {
     render(<AppDataProvider><AlertProbe /></AppDataProvider>)
     fireEvent.click(screen.getByRole('button', { name: 'Receive event' }))
     fireEvent.click(screen.getByRole('button', { name: 'Receive duplicate' }))
-    expect(screen.getByText('1').tagName).toBe('OUTPUT')
+    expect(screen.getByLabelText('Alert count').textContent).toBe('1')
+  })
+
+  it('bounds remembered IDs while preserving recent deduplication and the display limit', () => {
+    render(<AppDataProvider><AlertProbe /></AppDataProvider>)
+    fireEvent.click(screen.getByRole('button', { name: 'Receive many' }))
+
+    expect(screen.getByLabelText('Alert count').textContent).toBe('100')
+    expect(screen.getByLabelText('Event IDs').textContent).not.toContain('event-0')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Replay oldest' }))
+    expect(screen.getByLabelText('Event IDs').textContent?.split(',')[0]).toBe('event-0')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Replay recent' }))
+    expect(screen.getByLabelText('Event IDs').textContent?.split(',')[0]).toBe('event-0')
+    expect(screen.getByLabelText('Alert count').textContent).toBe('100')
   })
 })

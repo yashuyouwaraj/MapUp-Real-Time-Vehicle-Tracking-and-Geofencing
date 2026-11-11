@@ -11,14 +11,21 @@ interface AppDataContextValue {
 }
 
 const AppDataContext = createContext<AppDataContextValue | null>(null)
+const maximumRememberedEventIDs = 500
 
 export function AppDataProvider({ children }: { children: ReactNode }) {
   const [apiStatus, setApiStatus] = useState<ApiStatus>('checking')
   const [alerts, setAlerts] = useState<LiveAlert[]>([])
   const seenEventIDs = useRef(new Set<string>())
+  const eventIDOrder = useRef<string[]>([])
   const addAlert = useCallback((alert: LiveAlert) => {
     if (seenEventIDs.current.has(alert.event_id)) return
     seenEventIDs.current.add(alert.event_id)
+    eventIDOrder.current.push(alert.event_id)
+    if (eventIDOrder.current.length > maximumRememberedEventIDs) {
+      const expiredEventID = eventIDOrder.current.shift()
+      if (expiredEventID !== undefined) seenEventIDs.current.delete(expiredEventID)
+    }
     setAlerts((current) => {
       return [alert, ...current].slice(0, 100)
     })

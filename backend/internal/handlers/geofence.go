@@ -127,6 +127,10 @@ func (h *GeofenceHandler) List(c *gin.Context) {
 }
 
 func writeGeofenceError(c *gin.Context, status int, message string, start time.Time) {
+	WriteAPIError(c, status, message, start)
+}
+
+func WriteAPIError(c *gin.Context, status int, message string, start time.Time) {
 	c.JSON(status, errorResponse{
 		Message: message,
 		TimeNS:  elapsedNanoseconds(start),
