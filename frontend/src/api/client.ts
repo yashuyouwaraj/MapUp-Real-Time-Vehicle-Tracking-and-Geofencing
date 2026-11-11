@@ -9,6 +9,8 @@ import type {
   CreateVehicleResponse,
   GeofenceListResponse,
   TimedResponse,
+  UpdateVehicleLocationRequest,
+  UpdateVehicleLocationResponse,
   VehicleListResponse,
   VehicleLocationResponse,
   ViolationHistoryResponse,
@@ -43,6 +45,8 @@ export const api = {
     apiClient.post<CreateVehicleResponse>('/vehicles', input).then(({ data }) => data),
   vehicleLocation: (vehicleID: string) =>
     apiClient.get<VehicleLocationResponse>(`/vehicles/location/${encodeURIComponent(vehicleID)}`).then(({ data }) => data),
+  updateVehicleLocation: (input: UpdateVehicleLocationRequest) =>
+    apiClient.post<UpdateVehicleLocationResponse>('/vehicles/location', input).then(({ data }) => data),
   alertRules: () => apiClient.get<AlertRulesResponse>('/alerts').then(({ data }) => data),
   configureAlert: (input: ConfigureAlertRequest) =>
     apiClient.post<ConfigureAlertResponse>('/alerts/configure', input).then(({ data }) => data),

@@ -2,13 +2,20 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Alert,
   Box,
+  Button,
   Card,
   Chip,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   Divider,
+  MenuItem,
   Stack,
   TextField,
   Typography,
 } from '@mui/material'
+import AddLocationOutlined from '@mui/icons-material/AddLocationOutlined'
 import RefreshOutlined from '@mui/icons-material/RefreshOutlined'
 import { api, getErrorMessage } from '../api/client'
 import { MapView, type MappedVehicle } from '../components/MapView'
@@ -26,6 +33,14 @@ export default function TrackingPage() {
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState('')
   const [lastRefresh, setLastRefresh] = useState<Date | null>(null)
+  const [locationDialogOpen, setLocationDialogOpen] = useState(false)
+  const [locationVehicleID, setLocationVehicleID] = useState('')
+  const [latitude, setLatitude] = useState('')
+  const [longitude, setLongitude] = useState('')
+  const [locationTimestamp, setLocationTimestamp] = useState(() => toLocalDateTimeValue(new Date().toISOString()))
+  const [locationError, setLocationError] = useState('')
+  const [locationSuccess, setLocationSuccess] = useState('')
+  const [locationSaving, setLocationSaving] = useState(false)
 
   const refreshLocations = useCallback(async (vehicleList: Vehicle[]) => {
     if (vehicleList.length === 0) {
@@ -74,6 +89,55 @@ export default function TrackingPage() {
   ), [vehicles, search])
   const selected = locations.find((item) => item.vehicle_id === selectedID)
 
+  const openLocationDialog = () => {
+    setLocationVehicleID(selectedID || vehicles[0]?.id || '')
+    setLatitude('')
+    setLongitude('')
+    setLocationTimestamp(toLocalDateTimeValue(new Date().toISOString()))
+    setLocationError('')
+    setLocationDialogOpen(true)
+  }
+
+  const submitLocation = async () => {
+    const lat = Number(latitude)
+    const lng = Number(longitude)
+    if (!locationVehicleID || latitude.trim() === '' || longitude.trim() === '') {
+      setLocationError('Select a vehicle and enter both coordinates.')
+      return
+    }
+    if (!Number.isFinite(lat) || lat < -90 || lat > 90) {
+      setLocationError('Latitude must be between -90 and 90.')
+      return
+    }
+    if (!Number.isFinite(lng) || lng < -180 || lng > 180) {
+      setLocationError('Longitude must be between -180 and 180.')
+      return
+    }
+    const timestamp = new Date(locationTimestamp)
+    if (!locationTimestamp || !Number.isFinite(timestamp.getTime())) {
+      setLocationError('Enter a valid date and time.')
+      return
+    }
+    setLocationSaving(true)
+    setLocationError('')
+    try {
+      await api.updateVehicleLocation({
+        vehicle_id: locationVehicleID,
+        latitude: lat,
+        longitude: lng,
+        timestamp: timestamp.toISOString(),
+      })
+      setSelectedID(locationVehicleID)
+      setLocationSuccess('Vehicle location updated.')
+      setLocationDialogOpen(false)
+      await refreshLocations(vehicles)
+    } catch (reason) {
+      setLocationError(getErrorMessage(reason))
+    } finally {
+      setLocationSaving(false)
+    }
+  }
+
   if (loading) return <LoadingState label="Loading live fleet map" />
   return (
     <Box className="page-stack">
@@ -81,7 +145,14 @@ export default function TrackingPage() {
         eyebrow="LIVE OPERATIONS"
         title="Vehicle tracking"
         description="Latest known vehicle positions and geofence boundaries. Positions refresh every 15 seconds."
-        action={<Chip size="small" icon={<RefreshOutlined />} label={refreshing ? 'Refreshing' : `Updated ${lastRefresh ? lastRefresh.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}`} variant="outlined" />}
+        action={
+          <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+            <Chip size="small" icon={<RefreshOutlined />} label={refreshing ? 'Refreshing' : `Updated ${lastRefresh ? lastRefresh.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}`} variant="outlined" />
+            <Button size="small" variant="contained" startIcon={<AddLocationOutlined />} onClick={openLocationDialog} disabled={vehicles.length === 0}>
+              Report location
+            </Button>
+          </Stack>
+        }
       />
       {error && <ErrorState message={error} onRetry={() => void loadBase()} />}
       <Card className="tracking-card">
@@ -167,6 +238,70 @@ export default function TrackingPage() {
       <Typography variant="caption" color="text.secondary">
         Map positions are fetched from the location endpoint; alert messages do not modify vehicle positions.
       </Typography>
+      {locationSuccess && <Alert severity="success" onClose={() => setLocationSuccess('')}>{locationSuccess}</Alert>}
+      <Dialog open={locationDialogOpen} onClose={() => setLocationDialogOpen(false)} fullWidth maxWidth="sm">
+        <DialogTitle>Report vehicle location</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} className="location-form">
+            <TextField
+              select
+              label="Vehicle"
+              value={locationVehicleID}
+              onChange={(event) => setLocationVehicleID(event.target.value)}
+              required
+            >
+              {vehicles.map((vehicle) => (
+                <MenuItem key={vehicle.id} value={vehicle.id}>{vehicle.vehicle_number} · {vehicle.driver_name}</MenuItem>
+              ))}
+            </TextField>
+            <Stack direction="row" spacing={1.5}>
+              <TextField
+                label="Latitude"
+                type="number"
+                slotProps={{ htmlInput: { step: 'any', min: -90, max: 90 } }}
+                value={latitude}
+                onChange={(event) => setLatitude(event.target.value)}
+                required
+                fullWidth
+              />
+              <TextField
+                label="Longitude"
+                type="number"
+                slotProps={{ htmlInput: { step: 'any', min: -180, max: 180 } }}
+                value={longitude}
+                onChange={(event) => setLongitude(event.target.value)}
+                required
+                fullWidth
+              />
+            </Stack>
+            <TextField
+              label="Recorded at"
+              type="datetime-local"
+              slotProps={{ inputLabel: { shrink: true } }}
+              value={locationTimestamp}
+              onChange={(event) => setLocationTimestamp(event.target.value)}
+              required
+            />
+            <Typography variant="caption" color="text.secondary">
+              Coordinates are latitude then longitude. A membership transition may create violations and matching alerts.
+            </Typography>
+            {locationError && <Alert severity="error">{locationError}</Alert>}
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setLocationDialogOpen(false)}>Cancel</Button>
+          <Button variant="contained" onClick={() => void submitLocation()} disabled={locationSaving || vehicles.length === 0}>
+            {locationSaving ? 'Submitting…' : 'Update location'}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   )
+}
+
+function toLocalDateTimeValue(isoTimestamp: string) {
+  const date = new Date(isoTimestamp)
+  if (!Number.isFinite(date.getTime())) return ''
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
+  return local.toISOString().slice(0, 16)
 }

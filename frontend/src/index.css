@@ -180,6 +180,7 @@ a { color: inherit; }
 .coordinate-editor .MuiInputBase-root { font-size: 11px; }
 .coordinate-index { width: 20px; text-align: center; }
 .alert-form { padding-top: 8px; }
+.location-form { padding-top: 8px; }
 .live-alert-row { display: flex; align-items: center; gap: 13px; padding: 13px 0; border-bottom: 1px solid var(--map-border); }
 .live-alert-row:last-child { border-bottom: 0; }
 .event-marker { width: 9px; height: 9px; border-radius: 50%; background: #B76E4C; flex-shrink: 0; }

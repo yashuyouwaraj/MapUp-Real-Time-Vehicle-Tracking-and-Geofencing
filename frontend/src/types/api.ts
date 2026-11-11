@@ -80,6 +80,25 @@ export interface VehicleLocationResponse extends TimedResponse {
   current_geofences: CurrentGeofence[]
 }
 
+export interface UpdateVehicleLocationRequest {
+  vehicle_id: string
+  latitude: number
+  longitude: number
+  timestamp: string
+}
+
+export interface UpdatedLocationGeofence {
+  geofence_id: string
+  geofence_name: string
+  status: string
+}
+
+export interface UpdateVehicleLocationResponse extends TimedResponse {
+  vehicle_id: string
+  location_updated: boolean
+  current_geofences: UpdatedLocationGeofence[]
+}
+
 export interface ConfigureAlertRequest {
   geofence_id: string
   vehicle_id?: string

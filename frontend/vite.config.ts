@@ -13,7 +13,7 @@ export default defineConfig(({ mode }) => {
           changeOrigin: true,
           rewrite: (path) => path.replace(/^\/api/, ''),
         },
-        '/ws': { target: backend, ws: true, changeOrigin: true },
+        '/ws': { target: backend, ws: true, changeOrigin: false },
       },
     },
   }
