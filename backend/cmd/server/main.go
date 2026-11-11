@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/alert"
 	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/config"
 	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/database"
 	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/geofence"
@@ -61,6 +62,11 @@ func run(logger *slog.Logger) error {
 	locationHandler := handlers.NewVehicleLocationHandler(locationService, logger)
 	router.POST("/vehicles/location", locationHandler.Update)
 	router.GET("/vehicles/location/:vehicle_id", locationHandler.Get)
+	alertRepository := repository.NewAlertRepository(pool)
+	alertService := alert.NewService(alertRepository)
+	alertHandler := handlers.NewAlertHandler(alertService, logger)
+	router.POST("/alerts/configure", alertHandler.Configure)
+	router.GET("/alerts", alertHandler.List)
 
 	server := &http.Server{
 		Addr:              ":" + cfg.ServerPort,

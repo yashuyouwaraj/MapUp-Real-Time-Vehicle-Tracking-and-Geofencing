@@ -226,6 +226,256 @@ func TestGetVehicleLocationHistoryAndUnknownVehicle(t *testing.T) {
 	}
 }
 
+func TestAlertRulesMatchTransitionsAndVehicleScope(t *testing.T) {
+	fixture := newLocationFixture(t)
+	ctx := context.Background()
+	alertRepository := repository.NewAlertRepository(fixture.pool)
+
+	if _, err := alertRepository.CreateRule(ctx, models.ConfigureAlertRuleInput{
+		GeofenceID: "geo_missing_test", EventType: "entry",
+	}); !errors.Is(err, models.ErrGeofenceNotFound) {
+		t.Fatalf("missing geofence error = %v, want ErrGeofenceNotFound", err)
+	}
+	missingVehicleID := "veh_missing_test"
+	if _, err := alertRepository.CreateRule(ctx, models.ConfigureAlertRuleInput{
+		GeofenceID: fixture.geofenceID, VehicleID: &missingVehicleID, EventType: "entry",
+	}); !errors.Is(err, models.ErrVehicleNotFound) {
+		t.Fatalf("missing vehicle error = %v, want ErrVehicleNotFound", err)
+	}
+
+	secondVehicle, err := repository.NewVehicleRepository(fixture.pool).Create(ctx, models.CreateVehicleInput{
+		VehicleNumber: fmt.Sprintf("TEST-ALERT-%d", time.Now().UnixNano()),
+		DriverName:    "Second Integration Test",
+		VehicleType:   "car",
+		Phone:         "0000000000",
+	})
+	if err != nil {
+		t.Fatalf("create second vehicle: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = fixture.pool.Exec(context.Background(), `DELETE FROM alerts WHERE vehicle_id = $1`, secondVehicle.ID)
+		_, _ = fixture.pool.Exec(context.Background(), `DELETE FROM alert_rules WHERE vehicle_id = $1`, secondVehicle.ID)
+		_, _ = fixture.pool.Exec(context.Background(), `DELETE FROM vehicle_geofence_states WHERE vehicle_id = $1`, secondVehicle.ID)
+		_, _ = fixture.pool.Exec(context.Background(), `DELETE FROM vehicle_locations WHERE vehicle_id = $1`, secondVehicle.ID)
+		_, _ = fixture.pool.Exec(context.Background(), `DELETE FROM violations WHERE vehicle_id = $1`, secondVehicle.ID)
+		_, _ = fixture.pool.Exec(context.Background(), `DELETE FROM vehicles WHERE id = $1`, secondVehicle.ID)
+	})
+
+	rules := make(map[string]string)
+	for name, input := range map[string]models.ConfigureAlertRuleInput{
+		"global-entry":   {GeofenceID: fixture.geofenceID, EventType: "entry"},
+		"global-exit":    {GeofenceID: fixture.geofenceID, EventType: "exit"},
+		"global-both":    {GeofenceID: fixture.geofenceID, EventType: "both"},
+		"first-vehicle":  {GeofenceID: fixture.geofenceID, VehicleID: &fixture.vehicleID, EventType: "entry"},
+		"second-vehicle": {GeofenceID: fixture.geofenceID, VehicleID: &secondVehicle.ID, EventType: "entry"},
+	} {
+		rule, err := alertRepository.CreateRule(ctx, input)
+		if err != nil {
+			t.Fatalf("create %s alert rule: %v", name, err)
+		}
+		rules[name] = rule.ID
+	}
+	if _, err := alertRepository.CreateRule(ctx, models.ConfigureAlertRuleInput{
+		GeofenceID: fixture.geofenceID, EventType: "entry",
+	}); !errors.Is(err, models.ErrAlertRuleDuplicate) {
+		t.Fatalf("duplicate global rule error = %v, want ErrAlertRuleDuplicate", err)
+	}
+	if empty, err := alertRepository.ListAlerts(ctx, fixture.geofenceID, ""); err != nil || len(empty) != 0 {
+		t.Fatalf("alerts before transitions = %v, error %v; want empty", empty, err)
+	}
+
+	for _, coordinates := range [][2]float64{{0.5, 0.5}, {0.5, 0.4}, {0.5, 2}, {0.5, 0.5}} {
+		if _, err := fixture.repository.UpdateLocation(ctx, fixture.location(coordinates[0], coordinates[1])); err != nil {
+			t.Fatalf("update first vehicle at %v: %v", coordinates, err)
+		}
+	}
+	if got := fixture.alertCount(t); got != 5 {
+		t.Fatalf("first vehicle generated %d alerts, want 5", got)
+	}
+
+	secondRepository := repository.NewVehicleRepository(fixture.pool)
+	for _, coordinates := range [][2]float64{{2, 2}, {0.5, 0.5}} {
+		if _, err := secondRepository.UpdateLocation(ctx, models.UpdateVehicleLocationInput{
+			VehicleID: secondVehicle.ID,
+			Latitude:  coordinates[0],
+			Longitude: coordinates[1],
+			Timestamp: time.Date(2025, 1, 15, 11, 0, len(coordinates), 0, time.UTC),
+		}); err != nil {
+			t.Fatalf("update second vehicle at %v: %v", coordinates, err)
+		}
+	}
+	var totalAlerts int
+	if err := fixture.pool.QueryRow(ctx, `
+		SELECT COUNT(*) FROM alerts WHERE geofence_id = $1
+	`, fixture.geofenceID).Scan(&totalAlerts); err != nil {
+		t.Fatalf("count all geofence alerts: %v", err)
+	}
+	if totalAlerts != 8 {
+		t.Fatalf("total alerts after second vehicle entry = %d, want 8", totalAlerts)
+	}
+
+	counts := make(map[string]int)
+	rows, err := fixture.pool.Query(ctx, `
+		SELECT alert.alert_rule_id, COUNT(*)
+		FROM alerts AS alert
+		WHERE alert.geofence_id = $1
+		GROUP BY alert.alert_rule_id
+	`, fixture.geofenceID)
+	if err != nil {
+		t.Fatalf("query alerts by rule: %v", err)
+	}
+	for rows.Next() {
+		var ruleID string
+		var count int
+		if err := rows.Scan(&ruleID, &count); err != nil {
+			rows.Close()
+			t.Fatalf("scan alert count: %v", err)
+		}
+		counts[ruleID] = count
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		t.Fatalf("iterate alert counts: %v", err)
+	}
+	rows.Close()
+	for _, test := range []struct {
+		rule string
+		want int
+	}{
+		{rules["global-entry"], 2},
+		{rules["global-exit"], 1},
+		{rules["global-both"], 3},
+		{rules["first-vehicle"], 1},
+		{rules["second-vehicle"], 1},
+	} {
+		if counts[test.rule] != test.want {
+			t.Errorf("rule %s generated %d alerts, want %d", test.rule, counts[test.rule], test.want)
+		}
+	}
+
+	filtered, err := alertRepository.ListAlerts(ctx, fixture.geofenceID, fixture.vehicleID)
+	if err != nil {
+		t.Fatalf("list first-vehicle alerts: %v", err)
+	}
+	if len(filtered) != 5 {
+		t.Fatalf("first-vehicle alert list has %d rows, want 5", len(filtered))
+	}
+	for i := 1; i < len(filtered); i++ {
+		if filtered[i-1].CreatedAt.Before(filtered[i].CreatedAt) {
+			t.Errorf("alerts are not newest-first: %v before %v", filtered[i-1].CreatedAt, filtered[i].CreatedAt)
+		} else if filtered[i-1].CreatedAt.Equal(filtered[i].CreatedAt) &&
+			filtered[i-1].ID < filtered[i].ID {
+			t.Errorf("alerts with equal timestamps are not ordered by descending ID: %q before %q",
+				filtered[i-1].ID, filtered[i].ID)
+		}
+	}
+
+	var payloadEventID, alertID string
+	if err := fixture.pool.QueryRow(ctx, `
+		SELECT id, payload_json->>'event_id'
+		FROM alerts
+		WHERE vehicle_id = $1
+		ORDER BY created_at, id
+		LIMIT 1
+	`, fixture.vehicleID).Scan(&alertID, &payloadEventID); err != nil {
+		t.Fatalf("read alert payload: %v", err)
+	}
+	if payloadEventID != alertID {
+		t.Errorf("payload event_id = %q, want alert id %q", payloadEventID, alertID)
+	}
+}
+
+func TestAlertPersistenceFailureRollsBackLocationTransition(t *testing.T) {
+	fixture := newLocationFixture(t)
+	ctx := context.Background()
+	alertRepository := repository.NewAlertRepository(fixture.pool)
+	if _, err := alertRepository.CreateRule(ctx, models.ConfigureAlertRuleInput{
+		GeofenceID: fixture.geofenceID, EventType: "entry",
+	}); err != nil {
+		t.Fatalf("create alert rule: %v", err)
+	}
+	if _, err := fixture.repository.UpdateLocation(ctx, fixture.location(2, 2)); err != nil {
+		t.Fatalf("initial outside update: %v", err)
+	}
+
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	functionName := "test_fail_alert_" + suffix
+	triggerName := "test_fail_alert_trigger_" + suffix
+	fixture.t.Cleanup(func() {
+		_, _ = fixture.pool.Exec(context.Background(), `DROP TRIGGER IF EXISTS `+triggerName+` ON alerts`)
+		_, _ = fixture.pool.Exec(context.Background(), `DROP FUNCTION IF EXISTS `+functionName+`()`)
+	})
+	if _, err := fixture.pool.Exec(ctx, `
+		CREATE FUNCTION `+functionName+`() RETURNS trigger
+		LANGUAGE plpgsql AS $$
+		BEGIN
+			RAISE EXCEPTION 'intentional alert failure';
+		END;
+		$$
+	`); err != nil {
+		t.Fatalf("create alert failure function: %v", err)
+	}
+	if _, err := fixture.pool.Exec(ctx, `
+		CREATE TRIGGER `+triggerName+`
+		BEFORE INSERT ON alerts
+		FOR EACH ROW EXECUTE FUNCTION `+functionName+`()
+	`); err != nil {
+		t.Fatalf("create alert failure trigger: %v", err)
+	}
+
+	if _, err := fixture.repository.UpdateLocation(ctx, fixture.location(0.5, 0.5)); err == nil {
+		t.Fatal("expected alert persistence failure")
+	}
+	if got := fixture.locationCount(t); got != 1 {
+		t.Errorf("location rows = %d after rollback, want 1", got)
+	}
+	if got := fixture.violationCount(t); got != 0 {
+		t.Errorf("violation rows = %d after rollback, want 0", got)
+	}
+	if got := fixture.alertCount(t); got != 0 {
+		t.Errorf("alert rows = %d after rollback, want 0", got)
+	}
+	var inside bool
+	if err := fixture.pool.QueryRow(ctx, `
+		SELECT is_inside FROM vehicle_geofence_states
+		WHERE vehicle_id = $1 AND geofence_id = $2
+	`, fixture.vehicleID, fixture.geofenceID).Scan(&inside); err != nil {
+		t.Fatalf("read rolled-back membership state: %v", err)
+	}
+	if inside {
+		t.Error("membership state changed despite alert transaction rollback")
+	}
+}
+
+func TestOutOfOrderLocationTimestampUsesArrivalOrderForState(t *testing.T) {
+	fixture := newLocationFixture(t)
+	ctx := context.Background()
+
+	first := fixture.location(2, 2)
+	first.Timestamp = time.Date(2025, 1, 15, 10, 0, 2, 0, time.UTC)
+	if _, err := fixture.repository.UpdateLocation(ctx, first); err != nil {
+		t.Fatalf("save first outside location: %v", err)
+	}
+	older := fixture.location(0.5, 0.5)
+	older.Timestamp = first.Timestamp.Add(-time.Minute)
+	if _, err := fixture.repository.UpdateLocation(ctx, older); err != nil {
+		t.Fatalf("save older inside location: %v", err)
+	}
+
+	events := fixture.violationTypes(t)
+	if len(events) != 1 || events[0] != "entry" {
+		t.Fatalf("out-of-order update transitions = %v, want arrival-order entry", events)
+	}
+	details, err := fixture.repository.GetLocation(ctx, fixture.vehicleID)
+	if err != nil {
+		t.Fatalf("get current location after older event: %v", err)
+	}
+	if details.CurrentLocation == nil || !details.CurrentLocation.Timestamp.Equal(older.Timestamp) {
+		t.Fatalf("current location timestamp = %+v, want older event timestamp %s",
+			details.CurrentLocation, older.Timestamp)
+	}
+}
+
 type locationFixture struct {
 	t           *testing.T
 	pool        *pgxpool.Pool
@@ -288,7 +538,10 @@ func newLocationFixture(t *testing.T) *locationFixture {
 	t.Cleanup(func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cleanupCancel()
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM alerts WHERE vehicle_id = $1 OR geofence_id = $2`, fixture.vehicleID, fixture.geofenceID)
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM alert_rules WHERE vehicle_id = $1 OR geofence_id = $2`, fixture.vehicleID, fixture.geofenceID)
 		_, _ = pool.Exec(cleanupCtx, `DELETE FROM violations WHERE vehicle_id = $1`, fixture.vehicleID)
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM vehicle_geofence_states WHERE vehicle_id = $1`, fixture.vehicleID)
 		_, _ = pool.Exec(cleanupCtx, `DELETE FROM vehicle_locations WHERE vehicle_id = $1`, fixture.vehicleID)
 		_, _ = pool.Exec(cleanupCtx, `DELETE FROM vehicles WHERE id = $1`, fixture.vehicleID)
 		_, _ = pool.Exec(cleanupCtx, `DELETE FROM geofences WHERE id = $1`, fixture.geofenceID)
@@ -314,6 +567,17 @@ func (f *locationFixture) violationCount(t *testing.T) int {
 		SELECT COUNT(*) FROM violations WHERE vehicle_id = $1
 	`, f.vehicleID).Scan(&count); err != nil {
 		t.Fatalf("count violations: %v", err)
+	}
+	return count
+}
+
+func (f *locationFixture) alertCount(t *testing.T) int {
+	t.Helper()
+	var count int
+	if err := f.pool.QueryRow(context.Background(), `
+		SELECT COUNT(*) FROM alerts WHERE vehicle_id = $1
+	`, f.vehicleID).Scan(&count); err != nil {
+		t.Fatalf("count alerts: %v", err)
 	}
 	return count
 }

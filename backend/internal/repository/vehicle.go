@@ -96,10 +96,15 @@ func (r *VehicleRepository) UpdateLocation(ctx context.Context, input models.Upd
 	}
 	defer tx.Rollback(context.Background())
 
-	var vehicleID string
+	var vehicleID, vehicleNumber, driverName string
+	// The row lock serializes updates in transaction-arrival order. The supplied
+	// timestamp is retained as event time; older events are not rejected by the assignment contract.
 	if err := tx.QueryRow(ctx, `
-		SELECT id FROM vehicles WHERE id = $1 FOR UPDATE
-	`, input.VehicleID).Scan(&vehicleID); err != nil {
+		SELECT id, vehicle_number, driver_name
+		FROM vehicles
+		WHERE id = $1
+		FOR UPDATE
+	`, input.VehicleID).Scan(&vehicleID, &vehicleNumber, &driverName); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return models.VehicleLocationUpdateResult{}, models.ErrVehicleNotFound
 		}
@@ -181,8 +186,10 @@ func (r *VehicleRepository) UpdateLocation(ctx context.Context, input models.Upd
 	}
 
 	currentInside := make(map[string]struct{})
+	geofencesByID := make(map[string]geofenceMembership, len(activeGeofences))
 	currentGeofences := make([]models.CurrentGeofence, 0)
 	for _, current := range activeGeofences {
+		geofencesByID[current.id] = current
 		if current.isInside {
 			currentInside[current.id] = struct{}{}
 			currentGeofences = append(currentGeofences, models.CurrentGeofence{
@@ -196,6 +203,9 @@ func (r *VehicleRepository) UpdateLocation(ctx context.Context, input models.Upd
 		if hasPreviousLocation && current.isInside {
 			if _, wasInside := previousInside[current.id]; !wasInside {
 				if err := insertViolation(ctx, tx, vehicleID, current.id, "entry", input); err != nil {
+					return models.VehicleLocationUpdateResult{}, err
+				}
+				if err := insertMatchingAlerts(ctx, tx, vehicleID, vehicleNumber, driverName, current, "entry", input); err != nil {
 					return models.VehicleLocationUpdateResult{}, err
 				}
 			}
@@ -223,6 +233,13 @@ func (r *VehicleRepository) UpdateLocation(ctx context.Context, input models.Upd
 			if err := insertViolation(ctx, tx, vehicleID, geofenceID, "exit", input); err != nil {
 				return models.VehicleLocationUpdateResult{}, err
 			}
+			geofence, ok := geofencesByID[geofenceID]
+			if !ok {
+				return models.VehicleLocationUpdateResult{}, fmt.Errorf("load exited geofence %s: missing active geofence metadata", geofenceID)
+			}
+			if err := insertMatchingAlerts(ctx, tx, vehicleID, vehicleNumber, driverName, geofence, "exit", input); err != nil {
+				return models.VehicleLocationUpdateResult{}, err
+			}
 		}
 	}
 
@@ -234,6 +251,55 @@ func (r *VehicleRepository) UpdateLocation(ctx context.Context, input models.Upd
 		LocationUpdated:  true,
 		CurrentGeofences: currentGeofences,
 	}, nil
+}
+
+func insertMatchingAlerts(
+	ctx context.Context,
+	tx pgx.Tx,
+	vehicleID string,
+	vehicleNumber string,
+	driverName string,
+	geofence geofenceMembership,
+	eventType string,
+	input models.UpdateVehicleLocationInput,
+) error {
+	_, err := tx.Exec(ctx, `
+		INSERT INTO alerts (id, alert_rule_id, vehicle_id, geofence_id, event_type, payload_json)
+		SELECT generated.id, rule.id, $1, $2, $3,
+		       jsonb_build_object(
+		           'event_id', generated.id,
+		           'event_type', $3::TEXT,
+		           'timestamp', $4::TIMESTAMPTZ,
+		           'vehicle', jsonb_build_object(
+		               'vehicle_id', $1::TEXT,
+		               'vehicle_number', $5::TEXT,
+		               'driver_name', $6::TEXT
+		           ),
+		           'geofence', jsonb_build_object(
+		               'geofence_id', $2::TEXT,
+		               'geofence_name', $7::TEXT,
+		               'category', $8::TEXT
+		           ),
+		           'location', jsonb_build_object(
+		               'latitude', $9::DOUBLE PRECISION,
+		               'longitude', $10::DOUBLE PRECISION
+		           )
+		       )
+		FROM alert_rules AS rule
+		CROSS JOIN LATERAL (
+			SELECT 'alert_' || gen_random_uuid()::TEXT AS id
+		) AS generated
+		WHERE rule.geofence_id = $2
+		  AND rule.status = 'active'
+		  AND (rule.event_type = $3 OR rule.event_type = 'both')
+		  AND (rule.vehicle_id IS NULL OR rule.vehicle_id = $1)
+		ORDER BY rule.id
+	`, vehicleID, geofence.id, eventType, input.Timestamp, vehicleNumber, driverName,
+		geofence.name, geofence.category, input.Latitude, input.Longitude)
+	if err != nil {
+		return fmt.Errorf("insert matching %s alerts: %w", eventType, err)
+	}
+	return nil
 }
 
 func insertViolation(
