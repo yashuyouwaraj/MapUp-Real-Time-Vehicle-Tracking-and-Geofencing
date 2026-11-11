@@ -17,6 +17,7 @@ import (
 	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/geofence"
 	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/handlers"
 	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/repository"
+	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/vehicle"
 )
 
 func main() {
@@ -51,6 +52,15 @@ func run(logger *slog.Logger) error {
 	geofenceHandler := handlers.NewGeofenceHandler(geofenceService, logger)
 	router.POST("/geofences", geofenceHandler.Create)
 	router.GET("/geofences", geofenceHandler.List)
+	vehicleRepository := repository.NewVehicleRepository(pool)
+	vehicleService := vehicle.NewService(vehicleRepository)
+	vehicleHandler := handlers.NewVehicleHandler(vehicleService, logger)
+	router.POST("/vehicles", vehicleHandler.Create)
+	router.GET("/vehicles", vehicleHandler.List)
+	locationService := vehicle.NewLocationService(vehicleRepository)
+	locationHandler := handlers.NewVehicleLocationHandler(locationService, logger)
+	router.POST("/vehicles/location", locationHandler.Update)
+	router.GET("/vehicles/location/:vehicle_id", locationHandler.Get)
 
 	server := &http.Server{
 		Addr:              ":" + cfg.ServerPort,
