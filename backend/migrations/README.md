@@ -10,6 +10,12 @@ For local development, copy `.env.example` to `.env`, replace the local
 placeholder password, and run `docker compose up -d` from the repository root.
 The database is published on `127.0.0.1:5433`, and `DATABASE_URL` in `.env`
 configures the backend connection.
+The Compose health check verifies that the configured database role can run a
+query; a healthy server socket alone does not confirm that the configured
+credentials match an existing database volume. Changing `POSTGRES_USER` or
+`POSTGRES_PASSWORD` does not update credentials in an already initialized
+volume. Keep `DATABASE_URL` consistent with the role and password originally
+used to initialize it; do not remove the volume to resolve a mismatch.
 
 The Compose file mounts both migrations into PostgreSQL's
 `/docker-entrypoint-initdb.d` directory. The official image runs these scripts

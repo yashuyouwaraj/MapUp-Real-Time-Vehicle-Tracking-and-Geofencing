@@ -16,6 +16,10 @@ import type {
   ViolationHistoryResponse,
 } from '../types/api'
 
+const maximumGetRetries = 2
+const retryableStatuses = new Set([408, 500, 502, 503, 504])
+const inFlightGetRequests = new Map<string, Promise<unknown>>()
+
 export const apiBaseURL = (import.meta.env.VITE_API_BASE_URL ?? '/api').replace(/\/$/, '')
 
 export const apiClient = axios.create({
@@ -34,20 +38,58 @@ export function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'An unexpected error occurred.'
 }
 
+function getWithRetry<T>(path: string, config?: Parameters<typeof apiClient.get>[1]): Promise<T> {
+  return getOnce(path, config, () => {
+    const request = (attempt: number): Promise<T> =>
+      apiClient.get<T>(path, config).then(({ data }) => data).catch(async (error: unknown) => {
+        if (attempt >= maximumGetRetries || !isRetryableGetError(error)) throw error
+        await new Promise((resolve) => window.setTimeout(resolve, 500 * 2 ** attempt))
+        return request(attempt + 1)
+      })
+    return request(0)
+  })
+}
+
+function getOnce<T>(
+  path: string,
+  config: Parameters<typeof apiClient.get>[1],
+  execute: () => Promise<T>,
+): Promise<T> {
+  const key = `${path}?${JSON.stringify(config?.params ?? {})}`
+  const existing = inFlightGetRequests.get(key)
+  if (existing) return existing as Promise<T>
+
+  const request = execute()
+  inFlightGetRequests.set(key, request)
+  const clear = () => {
+    if (inFlightGetRequests.get(key) === request) inFlightGetRequests.delete(key)
+  }
+  void request.then(clear, clear)
+  return request
+}
+
+function isRetryableGetError(error: unknown): boolean {
+  if (!axios.isAxiosError(error)) return false
+  return error.response ? retryableStatuses.has(error.response.status) : true
+}
+
 export const api = {
-  health: () => apiClient.get<TimedResponse & { status: string; message: string }>('/health').then(({ data }) => data),
+  health: () => getOnce('/health', undefined, () =>
+    apiClient.get<TimedResponse & { status: string; message: string }>('/health').then(({ data }) => data)),
+  readiness: () => getOnce('/ready', undefined, () =>
+    apiClient.get<TimedResponse & { status: string; message: string }>('/ready').then(({ data }) => data)),
   geofences: (category?: string) =>
-    apiClient.get<GeofenceListResponse>('/geofences', { params: category ? { category } : undefined }).then(({ data }) => data),
+    getWithRetry<GeofenceListResponse>('/geofences', { params: category ? { category } : undefined }),
   createGeofence: (input: CreateGeofenceRequest) =>
     apiClient.post<CreateGeofenceResponse>('/geofences', input).then(({ data }) => data),
-  vehicles: () => apiClient.get<VehicleListResponse>('/vehicles').then(({ data }) => data),
+  vehicles: () => getWithRetry<VehicleListResponse>('/vehicles'),
   createVehicle: (input: CreateVehicleRequest) =>
     apiClient.post<CreateVehicleResponse>('/vehicles', input).then(({ data }) => data),
   vehicleLocation: (vehicleID: string) =>
-    apiClient.get<VehicleLocationResponse>(`/vehicles/location/${encodeURIComponent(vehicleID)}`).then(({ data }) => data),
+    getWithRetry<VehicleLocationResponse>(`/vehicles/location/${encodeURIComponent(vehicleID)}`),
   updateVehicleLocation: (input: UpdateVehicleLocationRequest) =>
     apiClient.post<UpdateVehicleLocationResponse>('/vehicles/location', input).then(({ data }) => data),
-  alertRules: () => apiClient.get<AlertRulesResponse>('/alerts').then(({ data }) => data),
+  alertRules: () => getWithRetry<AlertRulesResponse>('/alerts'),
   configureAlert: (input: ConfigureAlertRequest) =>
     apiClient.post<ConfigureAlertResponse>('/alerts/configure', input).then(({ data }) => data),
   violations: (params: {
@@ -56,7 +98,7 @@ export const api = {
     start_date?: string
     end_date?: string
     limit?: number
-  }) => apiClient.get<ViolationHistoryResponse>('/violations/history', { params }).then(({ data }) => data),
+  }) => getWithRetry<ViolationHistoryResponse>('/violations/history', { params }),
 }
 
 export function websocketURL(): string {

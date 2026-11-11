@@ -11,6 +11,7 @@ import (
 )
 
 const pendingAlertBatchSize = 100
+const maximumRetryInterval = 30 * time.Second
 
 type PendingAlertRepository interface {
 	ListPendingAlerts(ctx context.Context, limit int) ([]models.PendingAlert, error)
@@ -57,24 +58,46 @@ func (d *Dispatcher) Notify() {
 }
 
 func (d *Dispatcher) Run(ctx context.Context) {
-	ticker := time.NewTicker(d.interval)
-	defer ticker.Stop()
-
-	if err := d.dispatchPending(ctx); err != nil && !errors.Is(err, context.Canceled) {
-		d.logger.Error("dispatch persisted alerts failed", "error", err)
-	}
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	retryInterval := d.interval
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-d.wake:
 		case <-d.broadcaster.Connected():
-		case <-ticker.C:
+		case <-timer.C:
+		}
+		if err := ctx.Err(); err != nil {
+			return
 		}
 		if err := d.dispatchPending(ctx); err != nil && !errors.Is(err, context.Canceled) {
 			d.logger.Error("dispatch persisted alerts failed", "error", err)
+			resetTimer(timer, retryInterval)
+			retryInterval = nextRetryInterval(retryInterval)
+		} else {
+			retryInterval = d.interval
+			resetTimer(timer, d.interval)
 		}
 	}
+}
+
+func resetTimer(timer *time.Timer, delay time.Duration) {
+	if !timer.Stop() {
+		select {
+		case <-timer.C:
+		default:
+		}
+	}
+	timer.Reset(delay)
+}
+
+func nextRetryInterval(current time.Duration) time.Duration {
+	if current >= maximumRetryInterval/2 {
+		return maximumRetryInterval
+	}
+	return current * 2
 }
 
 func (d *Dispatcher) dispatchPending(ctx context.Context) error {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Alert,
   Box,
@@ -21,6 +21,7 @@ import { api, getErrorMessage } from '../api/client'
 import { MapView, type MappedVehicle } from '../components/MapView'
 import { EmptyState, ErrorState, LoadingState } from '../components/Feedback'
 import { PageHeader } from '../components/PageHeader'
+import { useApiRecovery } from '../hooks/useApiRecovery'
 import type { Geofence, Vehicle, VehicleLocationResponse } from '../types/api'
 
 export default function TrackingPage() {
@@ -32,6 +33,8 @@ export default function TrackingPage() {
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState('')
+  const [stale, setStale] = useState(false)
+  const [hasLoadedData, setHasLoadedData] = useState(false)
   const [lastRefresh, setLastRefresh] = useState<Date | null>(null)
   const [locationDialogOpen, setLocationDialogOpen] = useState(false)
   const [locationVehicleID, setLocationVehicleID] = useState('')
@@ -41,39 +44,73 @@ export default function TrackingPage() {
   const [locationError, setLocationError] = useState('')
   const [locationSuccess, setLocationSuccess] = useState('')
   const [locationSaving, setLocationSaving] = useState(false)
+  const refreshInFlight = useRef(false)
+  const hasLoaded = useRef(false)
 
   const refreshLocations = useCallback(async (vehicleList: Vehicle[]) => {
+    if (refreshInFlight.current) return
     if (vehicleList.length === 0) {
       setLocations([])
       setLastRefresh(new Date())
+      setError('')
+      setStale(false)
       return
     }
+    refreshInFlight.current = true
     setRefreshing(true)
-    const results = await Promise.allSettled(vehicleList.map((vehicle) => api.vehicleLocation(vehicle.id)))
-    setLocations(results.flatMap((result) => result.status === 'fulfilled' ? [result.value] : []))
-    if (results.every((result) => result.status === 'rejected')) setError('Could not load vehicle locations. Check that location updates have been received.')
-    else setError('')
-    setLastRefresh(new Date())
-    setRefreshing(false)
+    try {
+      const results = await Promise.allSettled(vehicleList.map((vehicle) => api.vehicleLocation(vehicle.id)))
+      setLocations((current) => {
+        const validIDs = new Set(vehicleList.map((vehicle) => vehicle.id))
+        const next = Object.fromEntries(Object.entries(current).filter(([id]) => validIDs.has(id)))
+        for (const result of results) {
+          if (result.status === 'fulfilled') next[result.value.vehicle_id] = result.value
+        }
+        return Object.values(next)
+      })
+      const failed = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
+      if (failed) {
+        setError(getErrorMessage(failed.reason))
+        setStale(hasLoaded.current)
+      } else {
+        setError('')
+        setStale(false)
+      }
+      setLastRefresh(new Date())
+    } finally {
+      refreshInFlight.current = false
+      setRefreshing(false)
+    }
   }, [])
 
   const loadBase = useCallback(async () => {
     try {
       const [vehicleResponse, geofenceResponse] = await Promise.all([api.vehicles(), api.geofences()])
-      setError('')
       const list = vehicleResponse.vehicles ?? []
       setVehicles(list)
       setGeofences(geofenceResponse.geofences ?? [])
+      hasLoaded.current = true
+      setHasLoadedData(true)
+      setError('')
       if (list.length > 0) setSelectedID((current) => current && list.some((item) => item.id === current) ? current : list[0].id)
       await refreshLocations(list)
     } catch (reason) {
       setError(getErrorMessage(reason))
+      setStale(hasLoaded.current)
     } finally {
       setLoading(false)
     }
   }, [refreshLocations])
 
   useEffect(() => { void loadBase() }, [loadBase])
+  const apiOffline = useApiRecovery(loadBase)
+  useEffect(() => {
+    if (apiOffline && hasLoadedData) setStale(true)
+  }, [apiOffline, hasLoadedData])
+  const displayError = error || (stale && hasLoadedData
+    ? apiOffline ? 'API is offline.' : 'Refreshing with the last successful data.'
+    : '')
+  const dataIsStale = stale || (apiOffline && hasLoadedData)
   useEffect(() => {
     if (!vehicles.length) return undefined
     const timer = window.setInterval(() => { void refreshLocations(vehicles) }, 15_000)
@@ -154,20 +191,28 @@ export default function TrackingPage() {
           </Stack>
         }
       />
-      {error && <ErrorState message={error} onRetry={() => void loadBase()} />}
+      {displayError && <ErrorState message={displayError} stale={dataIsStale} onRetry={() => void loadBase()} />}
       <Card className="tracking-card">
         <Box className="tracking-layout">
           <Box className="tracking-map">
-            {vehicles.length === 0 ? (
-              <Box className="map-empty"><EmptyState title={error ? 'Vehicle data unavailable' : 'No vehicles registered'} description={error ? 'Connect to the backend to load vehicles.' : 'Add vehicles in the registry to see them on the map.'} /></Box>
-            ) : (
-              <MapView
-                geofences={geofences}
-                vehicles={mappedVehicles}
-                selectedVehicleID={selectedID}
-                onVehicleSelect={(item) => setSelectedID(item.vehicle.vehicle_id)}
-                height={590}
-              />
+            <MapView
+              geofences={geofences}
+              vehicles={mappedVehicles}
+              selectedVehicleID={selectedID}
+              onVehicleSelect={(item) => setSelectedID(item.vehicle.vehicle_id)}
+              height={590}
+            />
+            {mappedVehicles.length === 0 && geofences.length === 0 && (
+              <Box className="map-empty-overlay">
+                <EmptyState
+                  title={displayError ? 'Map data unavailable' : vehicles.length ? 'Waiting for first location' : 'No map data yet'}
+                  description={displayError
+                    ? 'Connect to the backend to load vehicle locations and geofences.'
+                    : vehicles.length
+                      ? 'The map will focus on a vehicle after its first location is reported.'
+                      : 'Register vehicles or create a geofence to populate the map.'}
+                />
+              </Box>
             )}
           </Box>
           <Box className="tracking-panel">
@@ -183,7 +228,12 @@ export default function TrackingPage() {
               size="small"
             />
             <Box className="vehicle-scroll-list">
-              {filteredVehicles.length === 0 ? <EmptyState title="No matching vehicles" description="Try a different search term." /> : filteredVehicles.map((vehicle) => {
+              {filteredVehicles.length === 0 ? (
+                <EmptyState
+                  title={vehicles.length ? 'No matching vehicles' : 'No vehicles registered'}
+                  description={vehicles.length ? 'Try a different search term.' : 'Register a vehicle to see its latest position here.'}
+                />
+              ) : filteredVehicles.map((vehicle) => {
                 const position = locations.find((item) => item.vehicle_id === vehicle.id)
                 return (
                   <button
@@ -193,7 +243,7 @@ export default function TrackingPage() {
                     onClick={() => setSelectedID(vehicle.id)}
                   >
                     <Box className="vehicle-position-top">
-                      <Typography variant="body2" sx={{ fontWeight: 650 }}>{vehicle.vehicle_number}</Typography>
+                      <Typography variant="body2" noWrap title={vehicle.vehicle_number} sx={{ fontWeight: 650 }}>{vehicle.vehicle_number}</Typography>
                       <Box className="map-status-pip" />
                     </Box>
                     <Typography variant="caption" color="text.secondary">{vehicle.driver_name || 'Driver not provided'}</Typography>
@@ -210,7 +260,7 @@ export default function TrackingPage() {
             {selected ? (
               <Box className="selected-vehicle-details">
                 <Typography className="eyebrow">SELECTED VEHICLE</Typography>
-                <Typography variant="h3">{selected.vehicle_number}</Typography>
+                <Typography variant="h3" noWrap title={selected.vehicle_number}>{selected.vehicle_number}</Typography>
                 <Typography variant="body2" color="text.secondary">{vehicles.find((item) => item.id === selectedID)?.driver_name}</Typography>
                 <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }} className="geofence-chip-list">
                   {selected.current_geofences.length ? selected.current_geofences.map((item) => (

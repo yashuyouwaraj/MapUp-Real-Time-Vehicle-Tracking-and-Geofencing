@@ -117,3 +117,19 @@ func TestDispatcherWakeupIsBoundedAndCoalesced(t *testing.T) {
 		t.Fatalf("wakeup queue length = %d, want bounded single notification", got)
 	}
 }
+
+func TestDispatcherRetryIntervalIsBounded(t *testing.T) {
+	tests := []struct {
+		current time.Duration
+		want    time.Duration
+	}{
+		{current: time.Second, want: 2 * time.Second},
+		{current: 16 * time.Second, want: maximumRetryInterval},
+		{current: maximumRetryInterval, want: maximumRetryInterval},
+	}
+	for _, test := range tests {
+		if got := nextRetryInterval(test.current); got != test.want {
+			t.Errorf("nextRetryInterval(%s) = %s, want %s", test.current, got, test.want)
+		}
+	}
+}

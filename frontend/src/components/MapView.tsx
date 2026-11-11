@@ -49,10 +49,12 @@ export function MapView({
     customer_area: theme.palette.info.main,
   }
   const actualCenter = center ?? getDefaultCenter(geofences, vehicles)
-  const safeDrawPoints = drawPoints?.filter(([latitude, longitude]) => Number.isFinite(latitude) && Number.isFinite(longitude))
+  const hasMapCoordinates = geofences.some((geofence) => geofence.coordinates.some(isValidCoordinate)) ||
+    vehicles.some(({ location }) => isValidCoordinate([location.latitude, location.longitude]))
+  const safeDrawPoints = drawPoints?.filter(isValidCoordinate)
   return (
     <div className="map-frame" style={{ height }}>
-      <MapContainer center={actualCenter} zoom={vehicles.length || geofences.length ? 11 : 2} scrollWheelZoom className="leaflet-map">
+      <MapContainer center={actualCenter} zoom={hasMapCoordinates ? 11 : 2} scrollWheelZoom className="leaflet-map">
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
@@ -131,12 +133,19 @@ function FitMap({
   const fitted = useRef(false)
   useEffect(() => {
     if (fitted.current || (geofences.length === 0 && vehicles.length === 0)) return
-    const points: L.LatLngExpression[] = [
+    const points: Coordinate[] = [
       ...geofences.flatMap((geofence) => geofence.coordinates),
       ...vehicles.map(({ location }) => [location.latitude, location.longitude] as [number, number]),
-    ]
+    ].filter(isValidCoordinate)
     if (points.length > 0) {
-      map.fitBounds(L.latLngBounds(points), { padding: [36, 36], maxZoom: 13 })
+      const bounds = L.latLngBounds(points)
+      const southWest = bounds.getSouthWest()
+      const northEast = bounds.getNorthEast()
+      if (southWest.equals(northEast)) {
+        map.setView(bounds.getCenter(), 15, { animate: false })
+      } else {
+        map.fitBounds(bounds, { padding: [36, 36], maxZoom: 15, animate: false })
+      }
       fitted.current = true
     }
   }, [map, geofences, vehicles])
@@ -144,9 +153,20 @@ function FitMap({
 }
 
 function getDefaultCenter(geofences: Geofence[], vehicles: MappedVehicle[]): [number, number] {
-  const firstVehicle = vehicles[0]?.location
+  const firstVehicle = vehicles.find(({ location }) =>
+    isValidCoordinate([location.latitude, location.longitude]),
+  )?.location
   if (firstVehicle) return [firstVehicle.latitude, firstVehicle.longitude]
-  const firstPoint = geofences[0]?.coordinates[0]
+  const firstPoint = geofences.flatMap((geofence) => geofence.coordinates).find(isValidCoordinate)
   if (firstPoint) return firstPoint
   return [20, 0]
+}
+
+function isValidCoordinate([latitude, longitude]: Coordinate) {
+  return Number.isFinite(latitude) &&
+    latitude >= -90 &&
+    latitude <= 90 &&
+    Number.isFinite(longitude) &&
+    longitude >= -180 &&
+    longitude <= 180
 }

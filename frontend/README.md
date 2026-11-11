@@ -4,23 +4,30 @@ React, TypeScript, Vite, Material UI, Leaflet, and Recharts client for the MapUp
 
 ## Development
 
-1. Start the backend from `backend/` and ensure it listens on port `8080`.
-2. Copy `.env.example` to `.env.local` if you need to change the API or proxy target.
-3. From `frontend/`, run:
+1. Start PostgreSQL from the repository root with `docker compose up -d postgres`.
+2. From `backend/`, start the API with `go run ./cmd/server`. It listens on port `8080`; `GET /health` checks process liveness and `GET /ready` checks database readiness.
+3. Copy `.env.example` to `.env.local` if you need to change the API or proxy target.
+4. From `frontend/`, run:
 
 ```sh
 npm install
 npm run dev
 ```
 
-By default, Vite proxies `/api/*` to `http://localhost:8080/*` and `/ws/*` to the same backend. This avoids browser CORS restrictions in development.
+By default, Vite proxies `/api/*` to `http://127.0.0.1:8080/*` and `/ws/*` to the same backend. This avoids browser CORS restrictions in development.
 
 ## Configuration
 
 - `VITE_API_BASE_URL`: REST API base URL. Defaults to `/api`, which is rewritten by the development proxy. For a deployed frontend, configure same-origin routing for `/api` and `/ws/alerts`, or set this to the backend's absolute API origin.
-- `VITE_DEV_PROXY_TARGET`: backend origin used by Vite's development proxy. Defaults to `http://localhost:8080`.
+- `VITE_DEV_PROXY_TARGET`: backend origin used by Vite's development proxy. Defaults to `http://127.0.0.1:8080`.
 
 The WebSocket client connects to `/ws/alerts` on the configured API host (or current origin for a relative API base). Production deployments should route that WebSocket path to the Go service. The current backend does not enable cross-origin REST requests, so production should use a same-origin reverse proxy; a directly cross-origin `VITE_API_BASE_URL` requires separately enabling CORS on the backend.
+
+The frontend marks the API online only when `GET /ready` succeeds. Transient
+REST GET failures are retried twice with increasing delays; readiness checks
+back off up to 30 seconds while offline. When readiness recovers, the active
+page reloads its API data. WebSocket reconnection remains independently
+managed.
 
 ## Scripts
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Alert,
   Box,
@@ -27,7 +27,9 @@ import { api, getErrorMessage } from '../api/client'
 import { useAppData } from '../contexts/AppDataContext'
 import { EmptyState, ErrorState, LoadingState } from '../components/Feedback'
 import { PageHeader, PageAction } from '../components/PageHeader'
+import { RecordId } from '../components/RecordId'
 import { StatusLabel } from '../components/StatusLabel'
+import { useApiRecovery } from '../hooks/useApiRecovery'
 import type { AlertRule, Geofence, Vehicle } from '../types/api'
 
 export default function AlertsPage() {
@@ -36,6 +38,8 @@ export default function AlertsPage() {
   const [vehicles, setVehicles] = useState<Vehicle[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [stale, setStale] = useState(false)
+  const [hasLoadedData, setHasLoadedData] = useState(false)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [geofenceID, setGeofenceID] = useState('')
   const [vehicleID, setVehicleID] = useState('')
@@ -43,6 +47,7 @@ export default function AlertsPage() {
   const [formError, setFormError] = useState('')
   const [saving, setSaving] = useState(false)
   const { alerts: liveAlerts } = useAppData()
+  const hasLoaded = useRef(false)
 
   const load = useCallback(async () => {
     const [ruleResult, geofenceResult, vehicleResult] = await Promise.allSettled([
@@ -50,15 +55,31 @@ export default function AlertsPage() {
       api.geofences(),
       api.vehicles(),
     ])
-    setError('')
-    const failed = [ruleResult, geofenceResult, vehicleResult].filter((item) => item.status === 'rejected')
-    if (failed.length) setError(failed.map((item) => getErrorMessage((item as PromiseRejectedResult).reason)).join(' '))
+    const failed = [ruleResult, geofenceResult, vehicleResult]
+      .filter((item): item is PromiseRejectedResult => item.status === 'rejected')
+    if (failed.length) {
+      setError(failed.map((item) => getErrorMessage(item.reason)).join(' '))
+      setStale(hasLoaded.current)
+    } else {
+      setError('')
+      setStale(false)
+      hasLoaded.current = true
+      setHasLoadedData(true)
+    }
     if (ruleResult.status === 'fulfilled') setRules(ruleResult.value.alerts ?? [])
     if (geofenceResult.status === 'fulfilled') setGeofences(geofenceResult.value.geofences ?? [])
     if (vehicleResult.status === 'fulfilled') setVehicles(vehicleResult.value.vehicles ?? [])
     setLoading(false)
   }, [])
   useEffect(() => { void load() }, [load])
+  const apiOffline = useApiRecovery(load)
+  useEffect(() => {
+    if (apiOffline && hasLoadedData) setStale(true)
+  }, [apiOffline, hasLoadedData])
+  const displayError = error || (stale && hasLoadedData
+    ? apiOffline ? 'API is offline.' : 'Refreshing with the last successful data.'
+    : '')
+  const dataIsStale = stale || (apiOffline && hasLoadedData)
 
   const selectedGeofence = useMemo(() => geofences.find((item) => item.id === geofenceID), [geofences, geofenceID])
   const save = async () => {
@@ -95,7 +116,7 @@ export default function AlertsPage() {
         description="Configured rules and generated live events are shown separately."
         action={<PageAction startIcon={<AddAlertOutlined />} onClick={() => setDialogOpen(true)}>Configure rule</PageAction>}
       />
-      {error && <ErrorState message={error} onRetry={() => void load()} />}
+      {displayError && <ErrorState message={displayError} stale={dataIsStale} onRetry={() => void load()} />}
       <Alert severity="info" variant="outlined">
         This list contains configured alert rules from GET /alerts. It is not a history of generated alert events.
       </Alert>
@@ -107,19 +128,19 @@ export default function AlertsPage() {
               <Typography variant="caption" color="text.secondary">{rules.length} rules returned by the API</Typography>
             </Box>
           </Box>
-          {rules.length === 0 ? <EmptyState title={error ? 'Alert rules unavailable' : 'No alert rules configured'} description={error ? 'Connect to the backend to load configured rules.' : 'Create a rule to receive matching geofence entry and exit events.'} /> : (
-            <Table className="data-table">
+          {rules.length === 0 ? <EmptyState title={displayError ? 'Alert rules unavailable' : 'No alert rules configured'} description={displayError ? 'Connect to the backend to load configured rules.' : 'Create a rule to receive matching geofence entry and exit events.'} /> : (
+            <Table className="data-table alert-rules-table">
               <TableHead><TableRow><TableCell>RULE</TableCell><TableCell>GEOFENCE</TableCell><TableCell>VEHICLE</TableCell><TableCell>EVENT</TableCell><TableCell>STATUS</TableCell><TableCell>CREATED</TableCell></TableRow></TableHead>
               <TableBody>{rules.map((rule) => (
                 <TableRow key={rule.alert_id} hover>
-                  <TableCell>                  <Typography variant="body2" sx={{ fontWeight: 600 }} className="mono-id">{rule.alert_id}</Typography></TableCell>
+                  <TableCell><RecordId value={rule.alert_id} /></TableCell>
                   <TableCell>
-                    <Typography sx={{ fontWeight: 600 }}>{rule.geofence_name}</Typography>
-                    <Typography variant="caption" color="text.secondary" className="mono-id">{rule.geofence_id}</Typography>
+                    <Typography noWrap title={rule.geofence_name} sx={{ fontWeight: 600 }}>{rule.geofence_name}</Typography>
+                    <RecordId value={rule.geofence_id} />
                   </TableCell>
                   <TableCell>
                     {rule.vehicle_id === null ? <Chip size="small" variant="outlined" label="All vehicles" /> : (
-                      <><Typography variant="body2">{rule.vehicle_number}</Typography><Typography variant="caption" color="text.secondary" className="mono-id">{rule.vehicle_id}</Typography></>
+                      <><Typography variant="body2" noWrap title={rule.vehicle_number ?? undefined}>{rule.vehicle_number}</Typography><RecordId value={rule.vehicle_id} /></>
                     )}
                   </TableCell>
                   <TableCell><Chip size="small" label={rule.event_type} variant="outlined" /></TableCell>

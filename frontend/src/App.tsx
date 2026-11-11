@@ -61,14 +61,31 @@ function Application() {
 
   useEffect(() => {
     let active = true
-    const check = () => api.health()
-      .then(() => active && setApiStatus('online'))
-      .catch(() => active && setApiStatus('offline'))
-    check()
-    const timer = window.setInterval(check, 15_000)
+    let timer: number | undefined
+    let failures = 0
+    const check = async () => {
+      try {
+        const readiness = await api.readiness()
+        if (readiness.status !== 'ok') throw new Error('API is not ready.')
+        if (active) {
+          failures = 0
+          setApiStatus('online')
+        }
+      } catch {
+        if (active) {
+          failures += 1
+          setApiStatus('offline')
+        }
+      }
+      if (active) {
+        const delay = failures === 0 ? 15_000 : Math.min(1000 * 2 ** (failures - 1), 30_000)
+        timer = window.setTimeout(() => void check(), delay)
+      }
+    }
+    void check()
     return () => {
       active = false
-      window.clearInterval(timer)
+      if (timer !== undefined) window.clearTimeout(timer)
     }
   }, [setApiStatus])
   const page = useMemo(

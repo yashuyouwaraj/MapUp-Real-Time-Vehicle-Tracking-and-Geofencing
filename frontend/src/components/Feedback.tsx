@@ -20,17 +20,25 @@ export function CardSkeleton({ count = 3 }: { count?: number }) {
   )
 }
 
-export function ErrorState({ message, onRetry }: { message: string; onRetry?: () => void }) {
+export function ErrorState({
+  message,
+  onRetry,
+  stale = false,
+}: {
+  message: string
+  onRetry?: () => void
+  stale?: boolean
+}) {
   return (
     <Alert
-      severity="error"
+      severity={stale ? 'warning' : 'error'}
       action={onRetry ? (
         <Button color="inherit" size="small" startIcon={<RefreshOutlined />} onClick={onRetry}>
           Retry
         </Button>
       ) : undefined}
     >
-      {message}
+      {stale ? `Showing the last successful data. Refresh failed: ${message}` : message}
     </Alert>
   )
 }

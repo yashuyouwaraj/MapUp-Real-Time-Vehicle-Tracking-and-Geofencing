@@ -50,6 +50,7 @@ func run(logger *slog.Logger) error {
 	router := gin.New()
 	router.Use(gin.Logger(), gin.Recovery())
 	router.GET("/health", handlers.Health)
+	router.GET("/ready", handlers.Readiness(pool))
 	geofenceRepository := repository.NewGeofenceRepository(pool)
 	geofenceService := geofence.NewService(geofenceRepository)
 	geofenceHandler := handlers.NewGeofenceHandler(geofenceService, logger)
@@ -96,6 +97,7 @@ func run(logger *slog.Logger) error {
 		Addr:              ":" + cfg.ServerPort,
 		Handler:           router,
 		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	serverErr := make(chan error, 1)

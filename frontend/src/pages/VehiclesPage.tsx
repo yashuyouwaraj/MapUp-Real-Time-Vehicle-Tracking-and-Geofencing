@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Alert,
   Box,
@@ -27,7 +27,9 @@ import VisibilityOutlined from '@mui/icons-material/VisibilityOutlined'
 import { api, getErrorMessage } from '../api/client'
 import { EmptyState, ErrorState, LoadingState } from '../components/Feedback'
 import { PageHeader, PageAction } from '../components/PageHeader'
+import { RecordId } from '../components/RecordId'
 import { StatusLabel } from '../components/StatusLabel'
+import { useApiRecovery } from '../hooks/useApiRecovery'
 import type { CreateVehicleRequest, Vehicle, VehicleLocationResponse } from '../types/api'
 
 const emptyForm: CreateVehicleRequest = { vehicle_number: '', driver_name: '', vehicle_type: '', phone: '' }
@@ -37,6 +39,8 @@ export default function VehiclesPage() {
   const [locations, setLocations] = useState<Record<string, VehicleLocationResponse>>({})
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [stale, setStale] = useState(false)
+  const [hasLoadedData, setHasLoadedData] = useState(false)
   const [search, setSearch] = useState('')
   const [form, setForm] = useState(emptyForm)
   const [formError, setFormError] = useState('')
@@ -44,6 +48,7 @@ export default function VehiclesPage() {
   const [saving, setSaving] = useState(false)
   const [selected, setSelected] = useState<Vehicle | null>(null)
   const [toast, setToast] = useState('')
+  const hasLoaded = useRef(false)
 
   const load = useCallback(async () => {
     try {
@@ -52,16 +57,40 @@ export default function VehiclesPage() {
       const list = response.vehicles ?? []
       setVehicles(list)
       const latest = await Promise.allSettled(list.map((vehicle) => api.vehicleLocation(vehicle.id)))
-      setLocations(Object.fromEntries(latest.flatMap((result) =>
-        result.status === 'fulfilled' ? [[result.value.vehicle_id, result.value]] : [],
-      )))
+      setLocations((current) => {
+        const validIDs = new Set(list.map((vehicle) => vehicle.id))
+        const next = Object.fromEntries(Object.entries(current).filter(([id]) => validIDs.has(id)))
+        for (const result of latest) {
+          if (result.status === 'fulfilled') next[result.value.vehicle_id] = result.value
+        }
+        return next
+      })
+      const failed = latest.find((result): result is PromiseRejectedResult => result.status === 'rejected')
+      if (failed) {
+        setError(getErrorMessage(failed.reason))
+        setStale(hasLoaded.current)
+      } else {
+        hasLoaded.current = true
+        setHasLoadedData(true)
+        setError('')
+        setStale(false)
+      }
     } catch (reason) {
       setError(getErrorMessage(reason))
+      setStale(hasLoaded.current)
     } finally {
       setLoading(false)
     }
   }, [])
   useEffect(() => { void load() }, [load])
+  const apiOffline = useApiRecovery(load)
+  useEffect(() => {
+    if (apiOffline && hasLoadedData) setStale(true)
+  }, [apiOffline, hasLoadedData])
+  const displayError = error || (stale && hasLoadedData
+    ? apiOffline ? 'API is offline.' : 'Refreshing with the last successful data.'
+    : '')
+  const dataIsStale = stale || (apiOffline && hasLoadedData)
 
   const filtered = useMemo(() => vehicles.filter((vehicle) =>
     [vehicle.vehicle_number, vehicle.driver_name, vehicle.vehicle_type, vehicle.phone]
@@ -105,7 +134,7 @@ export default function VehiclesPage() {
         description="Review registered fleet assets and their latest reported positions."
         action={<PageAction startIcon={<AddOutlined />} onClick={() => setFormOpen(true)}>Register vehicle</PageAction>}
       />
-      {error && <ErrorState message={error} onRetry={() => void load()} />}
+      {displayError && <ErrorState message={displayError} stale={dataIsStale} onRetry={() => void load()} />}
       <Card>
         <CardContent>
           <Box className="table-toolbar">
@@ -122,16 +151,16 @@ export default function VehiclesPage() {
               slotProps={{ input: { startAdornment: <InputAdornment position="start"><SearchOutlined fontSize="small" /></InputAdornment> } }}
             />
           </Box>
-          {filtered.length === 0 ? <EmptyState title={error ? 'Vehicle data unavailable' : vehicles.length ? 'No matching vehicles' : 'No vehicles registered'} description={error ? 'Connect to the backend to load the fleet registry.' : vehicles.length ? 'Try another vehicle number, driver, type or phone.' : 'Register a vehicle to populate the fleet registry.'} /> : (
-            <Table className="data-table">
+          {filtered.length === 0 ? <EmptyState title={displayError ? 'Vehicle data unavailable' : vehicles.length ? 'No matching vehicles' : 'No vehicles registered'} description={displayError ? 'Connect to the backend to load the fleet registry.' : vehicles.length ? 'Try another vehicle number, driver, type or phone.' : 'Register a vehicle to populate the fleet registry.'} /> : (
+            <Table className="data-table vehicle-registry-table">
               <TableHead><TableRow><TableCell>VEHICLE</TableCell><TableCell>DRIVER</TableCell><TableCell>TYPE</TableCell><TableCell>PHONE</TableCell><TableCell>STATUS</TableCell><TableCell>LATEST LOCATION</TableCell><TableCell /></TableRow></TableHead>
               <TableBody>{filtered.map((vehicle) => {
                 const location = locations[vehicle.id]?.current_location
                 return (
                   <TableRow key={vehicle.id} hover>
                     <TableCell>
-                      <Typography sx={{ fontWeight: 650 }}>{vehicle.vehicle_number}</Typography>
-                      <Typography variant="caption" color="text.secondary" className="mono-id">{vehicle.id}</Typography>
+                      <Typography noWrap title={vehicle.vehicle_number} sx={{ fontWeight: 650 }}>{vehicle.vehicle_number}</Typography>
+                      <RecordId value={vehicle.id} />
                     </TableCell>
                     <TableCell>{vehicle.driver_name}</TableCell>
                     <TableCell>{vehicle.vehicle_type}</TableCell>

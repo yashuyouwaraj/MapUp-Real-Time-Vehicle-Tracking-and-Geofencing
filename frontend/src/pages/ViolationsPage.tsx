@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Alert,
   Box,
@@ -21,7 +21,9 @@ import FilterAltOutlined from '@mui/icons-material/FilterAltOutlined'
 import { api, getErrorMessage } from '../api/client'
 import { EmptyState, ErrorState, LoadingState } from '../components/Feedback'
 import { PageHeader } from '../components/PageHeader'
+import { RecordId } from '../components/RecordId'
 import { StatusLabel } from '../components/StatusLabel'
+import { useApiRecovery } from '../hooks/useApiRecovery'
 import type { Geofence, Vehicle, Violation } from '../types/api'
 
 interface Filters {
@@ -43,11 +45,30 @@ export default function ViolationsPage() {
   const [loading, setLoading] = useState(true)
   const [loadingFilters, setLoadingFilters] = useState(false)
   const [error, setError] = useState('')
+  const [validationError, setValidationError] = useState('')
+  const [stale, setStale] = useState(false)
+  const [filterError, setFilterError] = useState('')
+  const [filtersStale, setFiltersStale] = useState(false)
+  const [hasLoadedData, setHasLoadedData] = useState(false)
+  const [filtersHaveLoaded, setFiltersHaveLoaded] = useState(false)
+  const hasLoaded = useRef(false)
+  const filtersLoaded = useRef(false)
 
   const loadFilters = useCallback(async () => {
     const [vehicleResult, geofenceResult] = await Promise.allSettled([api.vehicles(), api.geofences()])
     if (vehicleResult.status === 'fulfilled') setVehicles(vehicleResult.value.vehicles ?? [])
     if (geofenceResult.status === 'fulfilled') setGeofences(geofenceResult.value.geofences ?? [])
+    const failed = [vehicleResult, geofenceResult]
+      .filter((result): result is PromiseRejectedResult => result.status === 'rejected')
+    if (failed.length) {
+      setFilterError(failed.map((result) => getErrorMessage(result.reason)).join(' '))
+      setFiltersStale(filtersLoaded.current)
+    } else {
+      filtersLoaded.current = true
+      setFiltersHaveLoaded(true)
+      setFilterError('')
+      setFiltersStale(false)
+    }
   }, [])
   const loadViolations = useCallback(async (query: Filters) => {
     setLoadingFilters(true)
@@ -60,11 +81,15 @@ export default function ViolationsPage() {
         limit: query.limit,
       })
       setError('')
+      setStale(false)
       setViolations(response.violations ?? [])
       setTotalCount(response.total_count ?? 0)
       setApplied(query)
+      hasLoaded.current = true
+      setHasLoadedData(true)
     } catch (reason) {
       setError(getErrorMessage(reason))
+      setStale(hasLoaded.current)
     } finally {
       setLoading(false)
       setLoadingFilters(false)
@@ -74,13 +99,31 @@ export default function ViolationsPage() {
     void loadFilters()
     void loadViolations(initialFilters)
   }, [loadFilters, loadViolations])
+  const reload = useCallback(async () => {
+    await Promise.all([loadFilters(), loadViolations(applied)])
+  }, [applied, loadFilters, loadViolations])
+  const apiOffline = useApiRecovery(reload)
+  useEffect(() => {
+    if (!apiOffline) return
+    if (hasLoadedData) setStale(true)
+    if (filtersHaveLoaded) setFiltersStale(true)
+  }, [apiOffline, hasLoadedData, filtersHaveLoaded])
+  const displayError = error || (stale && hasLoadedData
+    ? apiOffline ? 'API is offline.' : 'Refreshing with the last successful data.'
+    : '')
+  const displayFilterError = filterError || (filtersStale && filtersHaveLoaded
+    ? apiOffline ? 'API is offline.' : 'Refreshing with the last successful data.'
+    : '')
+  const dataIsStale = stale || (apiOffline && hasLoadedData)
+  const filtersAreStale = filtersStale || (apiOffline && filtersHaveLoaded)
 
   const update = (key: keyof Filters, value: string | number) => setFilters((current) => ({ ...current, [key]: value }))
   const apply = () => {
     if (filters.start_date && filters.end_date && filters.start_date > filters.end_date) {
-      setError('Start date must be on or before end date.')
+      setValidationError('Start date must be on or before end date.')
       return
     }
+    setValidationError('')
     void loadViolations(filters)
   }
   const clear = () => {
@@ -98,7 +141,9 @@ export default function ViolationsPage() {
         description="Search persisted geofence transition records returned by the history API."
         action={<Typography className="count-badge"><strong>{totalCount.toLocaleString()}</strong><span>Total matching</span></Typography>}
       />
-      {error && <ErrorState message={error} onRetry={() => void loadViolations(applied)} />}
+      {displayFilterError && <ErrorState message={displayFilterError} stale={filtersAreStale} onRetry={() => void loadFilters()} />}
+      {displayError && <ErrorState message={displayError} stale={dataIsStale} onRetry={() => void loadViolations(applied)} />}
+      {validationError && <Alert severity="error">{validationError}</Alert>}
       <Card>
         <CardContent>
           <Box className="card-heading">
@@ -147,18 +192,18 @@ export default function ViolationsPage() {
             </Box>
             <Typography variant="body2" color="text.secondary">Total matching: <strong className="tabular-number">{totalCount.toLocaleString()}</strong></Typography>
           </Box>
-          {loadingFilters ? <LoadingState label="Applying violation filters" /> : violations.length === 0 ? <EmptyState title={error ? 'Violation history unavailable' : 'No violations found'} description={error ? 'Connect to the backend to load matching records.' : 'No records match the selected filters.'} /> : (
+          {loadingFilters ? <LoadingState label="Applying violation filters" /> : violations.length === 0 ? <EmptyState title={displayError ? 'Violation history unavailable' : 'No violations found'} description={displayError ? 'Connect to the backend to load matching records.' : 'No records match the selected filters.'} /> : (
             <Box className="table-overflow">
-              <Table className="data-table">
+              <Table className="data-table violation-table">
                 <TableHead><TableRow><TableCell>EVENT</TableCell><TableCell>VEHICLE</TableCell><TableCell>GEOFENCE</TableCell><TableCell>LOCATION</TableCell><TableCell>TIMESTAMP</TableCell><TableCell>RECORD ID</TableCell></TableRow></TableHead>
                 <TableBody>{violations.map((item) => (
                   <TableRow key={item.id} hover>
                     <TableCell><StatusLabel status={item.event_type} /></TableCell>
-                    <TableCell><Typography sx={{ fontWeight: 600 }}>{item.vehicle_number}</Typography><Typography variant="caption" color="text.secondary" className="mono-id">{item.vehicle_id}</Typography></TableCell>
-                    <TableCell><Typography sx={{ fontWeight: 600 }}>{item.geofence_name}</Typography><Typography variant="caption" color="text.secondary" className="mono-id">{item.geofence_id}</Typography></TableCell>
+                    <TableCell><Typography noWrap title={item.vehicle_number} sx={{ fontWeight: 600 }}>{item.vehicle_number}</Typography><RecordId value={item.vehicle_id} /></TableCell>
+                    <TableCell><Typography noWrap title={item.geofence_name} sx={{ fontWeight: 600 }}>{item.geofence_name}</Typography><RecordId value={item.geofence_id} /></TableCell>
                     <TableCell className="tabular-number">{item.latitude.toFixed(5)}, {item.longitude.toFixed(5)}</TableCell>
                     <TableCell className="tabular-number">{new Date(item.timestamp).toLocaleString()}</TableCell>
-                    <TableCell className="mono-id">{item.id}</TableCell>
+                    <TableCell><RecordId value={item.id} /></TableCell>
                   </TableRow>
                 ))}</TableBody>
               </Table>

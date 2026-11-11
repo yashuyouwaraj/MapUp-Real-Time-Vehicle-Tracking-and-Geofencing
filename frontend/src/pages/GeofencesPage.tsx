@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Alert,
   Box,
@@ -30,7 +30,9 @@ import { api, getErrorMessage } from '../api/client'
 import { EmptyState, ErrorState, LoadingState } from '../components/Feedback'
 import { MapView } from '../components/MapView'
 import { PageHeader, PageAction } from '../components/PageHeader'
+import { RecordId } from '../components/RecordId'
 import { StatusLabel } from '../components/StatusLabel'
+import { useApiRecovery } from '../hooks/useApiRecovery'
 import { validatePolygon } from '../utils/geofence'
 import type { Coordinate, Geofence, CreateGeofenceRequest } from '../types/api'
 
@@ -40,6 +42,9 @@ export default function GeofencesPage() {
   const [geofences, setGeofences] = useState<Geofence[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [stale, setStale] = useState(false)
+  const [hasLoadedData, setHasLoadedData] = useState(false)
+  const hasLoaded = useRef(false)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [selected, setSelected] = useState<Geofence | null>(null)
   const [toast, setToast] = useState('')
@@ -55,13 +60,25 @@ export default function GeofencesPage() {
       const response = await api.geofences()
       setError('')
       setGeofences(response.geofences ?? [])
+      setStale(false)
+      hasLoaded.current = true
+      setHasLoadedData(true)
     } catch (reason) {
       setError(getErrorMessage(reason))
+      setStale(hasLoaded.current)
     } finally {
       setLoading(false)
     }
   }, [])
   useEffect(() => { void load() }, [load])
+  const apiOffline = useApiRecovery(load)
+  useEffect(() => {
+    if (apiOffline && hasLoadedData) setStale(true)
+  }, [apiOffline, hasLoadedData])
+  const displayError = error || (stale && hasLoadedData
+    ? apiOffline ? 'API is offline.' : 'Refreshing with the last successful data.'
+    : '')
+  const dataIsStale = stale || (apiOffline && hasLoadedData)
 
   const resetForm = () => {
     setName('')
@@ -123,7 +140,7 @@ export default function GeofencesPage() {
         description="Manage monitored zones and review their boundaries."
         action={<PageAction startIcon={<AddOutlined />} onClick={() => setDialogOpen(true)}>Create geofence</PageAction>}
       />
-      {error && <ErrorState message={error} onRetry={() => void load()} />}
+      {displayError && <ErrorState message={displayError} stale={dataIsStale} onRetry={() => void load()} />}
       <Card>
         <CardContent>
           <Box className="card-heading">
@@ -132,17 +149,17 @@ export default function GeofencesPage() {
               <Typography variant="caption" color="text.secondary">{geofences.length} zones returned by the API</Typography>
             </Box>
           </Box>
-          {geofences.length === 0 ? <EmptyState title={error ? 'Geofence data unavailable' : 'No geofences yet'} description={error ? 'Connect to the backend to load configured zones.' : 'Create a geofence and draw its boundary on the map.'} /> : (
-            <Table className="data-table">
+          {geofences.length === 0 ? <EmptyState title={displayError ? 'Geofence data unavailable' : 'No geofences yet'} description={displayError ? 'Connect to the backend to load configured zones.' : 'Create a geofence and draw its boundary on the map.'} /> : (
+            <Table className="data-table geofence-registry-table">
               <TableHead><TableRow><TableCell>NAME</TableCell><TableCell>CATEGORY</TableCell><TableCell>DESCRIPTION</TableCell><TableCell>STATUS</TableCell><TableCell>CREATED</TableCell><TableCell /></TableRow></TableHead>
               <TableBody>{geofences.map((geofence) => (
                 <TableRow key={geofence.id} hover>
                   <TableCell>
-                    <Typography sx={{ fontWeight: 650 }}>{geofence.name}</Typography>
-                    <Typography variant="caption" color="text.secondary" className="mono-id">{geofence.id}</Typography>
+                    <Typography noWrap title={geofence.name} sx={{ fontWeight: 650 }}>{geofence.name}</Typography>
+                    <RecordId value={geofence.id} />
                   </TableCell>
                   <TableCell><StatusLabel status={geofence.category.replaceAll('_', ' ')} /></TableCell>
-                  <TableCell className="description-cell">{geofence.description || '—'}</TableCell>
+                  <TableCell className="description-cell" title={geofence.description}>{geofence.description || '—'}</TableCell>
                   <TableCell><StatusLabel status="Active" /></TableCell>
                   <TableCell className="tabular-number">{new Date(geofence.created_at).toLocaleDateString()}</TableCell>
                   <TableCell><Button size="small" startIcon={<MapOutlined />} onClick={() => setSelected(geofence)}>View map</Button></TableCell>
