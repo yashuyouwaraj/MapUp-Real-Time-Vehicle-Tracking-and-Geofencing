@@ -5,6 +5,8 @@
 /backend/bin/
 /backend/coverage.out
 /backend/coverage.html
+**/node_modules/
+**/dist/
 
 # Editor and operating-system files
 .DS_Store
