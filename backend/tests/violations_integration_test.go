@@ -50,11 +50,11 @@ func TestViolationHistoryFiltersOrderingAndLimits(t *testing.T) {
 	t.Cleanup(func() {
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_, _ = fixture.pool.Exec(cleanupCtx, `
+		_, _ = fixture.adminPool.Exec(cleanupCtx, `
 			DELETE FROM violations WHERE vehicle_id = $1 OR geofence_id = $2
 		`, secondVehicle.ID, secondGeofenceID)
-		_, _ = fixture.pool.Exec(cleanupCtx, `DELETE FROM vehicles WHERE id = $1`, secondVehicle.ID)
-		_, _ = fixture.pool.Exec(cleanupCtx, `DELETE FROM geofences WHERE id = $1`, secondGeofenceID)
+		_, _ = fixture.adminPool.Exec(cleanupCtx, `DELETE FROM vehicles WHERE id = $1`, secondVehicle.ID)
+		_, _ = fixture.adminPool.Exec(cleanupCtx, `DELETE FROM geofences WHERE id = $1`, secondGeofenceID)
 	})
 
 	base := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)

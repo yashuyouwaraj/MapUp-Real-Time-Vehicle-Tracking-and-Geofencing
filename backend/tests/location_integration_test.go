@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/models"
 	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/repository"
@@ -98,10 +99,10 @@ func TestLocationTransactionRollsBackAndReleasesAdvisoryLock(t *testing.T) {
 	functionName := "test_fail_violation_" + triggerSuffix
 	triggerName := "test_fail_violation_trigger_" + triggerSuffix
 	fixture.t.Cleanup(func() {
-		_, _ = fixture.pool.Exec(context.Background(), `DROP TRIGGER IF EXISTS `+triggerName+` ON violations`)
-		_, _ = fixture.pool.Exec(context.Background(), `DROP FUNCTION IF EXISTS `+functionName+`()`)
+		_, _ = fixture.adminPool.Exec(context.Background(), `DROP TRIGGER IF EXISTS `+triggerName+` ON violations`)
+		_, _ = fixture.adminPool.Exec(context.Background(), `DROP FUNCTION IF EXISTS `+functionName+`()`)
 	})
-	_, err := fixture.pool.Exec(ctx, `
+	_, err := fixture.adminPool.Exec(ctx, `
 		CREATE FUNCTION `+functionName+`() RETURNS trigger
 		LANGUAGE plpgsql AS $$
 		BEGIN
@@ -112,7 +113,7 @@ func TestLocationTransactionRollsBackAndReleasesAdvisoryLock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create failure function: %v", err)
 	}
-	if _, err := fixture.pool.Exec(ctx, `
+	if _, err := fixture.adminPool.Exec(ctx, `
 		CREATE TRIGGER `+triggerName+`
 		BEFORE INSERT ON violations
 		FOR EACH ROW EXECUTE FUNCTION `+functionName+`()
@@ -140,10 +141,10 @@ func TestLocationTransactionRollsBackAndReleasesAdvisoryLock(t *testing.T) {
 		t.Error("geofence state changed despite transaction rollback")
 	}
 
-	if _, err := fixture.pool.Exec(ctx, `DROP TRIGGER `+triggerName+` ON violations`); err != nil {
+	if _, err := fixture.adminPool.Exec(ctx, `DROP TRIGGER `+triggerName+` ON violations`); err != nil {
 		t.Fatalf("remove failure trigger: %v", err)
 	}
-	if _, err := fixture.pool.Exec(ctx, `DROP FUNCTION `+functionName+`()`); err != nil {
+	if _, err := fixture.adminPool.Exec(ctx, `DROP FUNCTION `+functionName+`()`); err != nil {
 		t.Fatalf("remove failure function: %v", err)
 	}
 	retryCtx, retryCancel := context.WithTimeout(ctx, 2*time.Second)
@@ -259,8 +260,8 @@ func TestDifferentVehiclesUseIndependentAdvisoryLocks(t *testing.T) {
 		t.Fatalf("create second vehicle: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = fixture.pool.Exec(context.Background(), `DELETE FROM vehicle_locations WHERE vehicle_id = $1`, otherVehicle.ID)
-		_, _ = fixture.pool.Exec(context.Background(), `DELETE FROM vehicles WHERE id = $1`, otherVehicle.ID)
+		_, _ = fixture.adminPool.Exec(context.Background(), `DELETE FROM vehicle_locations WHERE vehicle_id = $1`, otherVehicle.ID)
+		_, _ = fixture.adminPool.Exec(context.Background(), `DELETE FROM vehicles WHERE id = $1`, otherVehicle.ID)
 	})
 
 	lockTx, err := fixture.pool.Begin(ctx)
@@ -355,12 +356,12 @@ func TestAlertRulesMatchTransitionsAndVehicleScope(t *testing.T) {
 		t.Fatalf("create second vehicle: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = fixture.pool.Exec(context.Background(), `DELETE FROM alerts WHERE vehicle_id = $1`, secondVehicle.ID)
-		_, _ = fixture.pool.Exec(context.Background(), `DELETE FROM alert_rules WHERE vehicle_id = $1`, secondVehicle.ID)
-		_, _ = fixture.pool.Exec(context.Background(), `DELETE FROM vehicle_geofence_states WHERE vehicle_id = $1`, secondVehicle.ID)
-		_, _ = fixture.pool.Exec(context.Background(), `DELETE FROM vehicle_locations WHERE vehicle_id = $1`, secondVehicle.ID)
-		_, _ = fixture.pool.Exec(context.Background(), `DELETE FROM violations WHERE vehicle_id = $1`, secondVehicle.ID)
-		_, _ = fixture.pool.Exec(context.Background(), `DELETE FROM vehicles WHERE id = $1`, secondVehicle.ID)
+		_, _ = fixture.adminPool.Exec(context.Background(), `DELETE FROM alerts WHERE vehicle_id = $1`, secondVehicle.ID)
+		_, _ = fixture.adminPool.Exec(context.Background(), `DELETE FROM alert_rules WHERE vehicle_id = $1`, secondVehicle.ID)
+		_, _ = fixture.adminPool.Exec(context.Background(), `DELETE FROM vehicle_geofence_states WHERE vehicle_id = $1`, secondVehicle.ID)
+		_, _ = fixture.adminPool.Exec(context.Background(), `DELETE FROM vehicle_locations WHERE vehicle_id = $1`, secondVehicle.ID)
+		_, _ = fixture.adminPool.Exec(context.Background(), `DELETE FROM violations WHERE vehicle_id = $1`, secondVehicle.ID)
+		_, _ = fixture.adminPool.Exec(context.Background(), `DELETE FROM vehicles WHERE id = $1`, secondVehicle.ID)
 	})
 
 	rules := make(map[string]string)
@@ -536,10 +537,10 @@ func TestAlertPersistenceFailureRollsBackLocationTransition(t *testing.T) {
 	functionName := "test_fail_alert_" + suffix
 	triggerName := "test_fail_alert_trigger_" + suffix
 	fixture.t.Cleanup(func() {
-		_, _ = fixture.pool.Exec(context.Background(), `DROP TRIGGER IF EXISTS `+triggerName+` ON alerts`)
-		_, _ = fixture.pool.Exec(context.Background(), `DROP FUNCTION IF EXISTS `+functionName+`()`)
+		_, _ = fixture.adminPool.Exec(context.Background(), `DROP TRIGGER IF EXISTS `+triggerName+` ON alerts`)
+		_, _ = fixture.adminPool.Exec(context.Background(), `DROP FUNCTION IF EXISTS `+functionName+`()`)
 	})
-	if _, err := fixture.pool.Exec(ctx, `
+	if _, err := fixture.adminPool.Exec(ctx, `
 		CREATE FUNCTION `+functionName+`() RETURNS trigger
 		LANGUAGE plpgsql AS $$
 		BEGIN
@@ -549,7 +550,7 @@ func TestAlertPersistenceFailureRollsBackLocationTransition(t *testing.T) {
 	`); err != nil {
 		t.Fatalf("create alert failure function: %v", err)
 	}
-	if _, err := fixture.pool.Exec(ctx, `
+	if _, err := fixture.adminPool.Exec(ctx, `
 		CREATE TRIGGER `+triggerName+`
 		BEFORE INSERT ON alerts
 		FOR EACH ROW EXECUTE FUNCTION `+functionName+`()
@@ -610,9 +611,105 @@ func TestOutOfOrderLocationTimestampUsesArrivalOrderForState(t *testing.T) {
 	}
 }
 
+func TestRuntimeRoleHasOnlyRequiredPrivileges(t *testing.T) {
+	fixture := newLocationFixture(t)
+	ctx := context.Background()
+
+	var roleName string
+	var canLogin, isSuperuser, canCreateDB, canCreateRole, canReplicate, canBypassRLS, inherits bool
+	if err := fixture.pool.QueryRow(ctx, `
+		SELECT rolname, rolcanlogin, rolsuper, rolcreatedb, rolcreaterole,
+		       rolreplication, rolbypassrls, rolinherit
+		FROM pg_roles
+		WHERE rolname = current_user
+	`).Scan(&roleName, &canLogin, &isSuperuser, &canCreateDB, &canCreateRole,
+		&canReplicate, &canBypassRLS, &inherits); err != nil {
+		t.Fatalf("read runtime role attributes: %v", err)
+	}
+	if roleName != "mapup_app" || !canLogin || isSuperuser || canCreateDB ||
+		canCreateRole || canReplicate || canBypassRLS || inherits {
+		t.Fatalf("unexpected runtime role attributes: name=%q login=%t superuser=%t createdb=%t createrole=%t replication=%t bypassrls=%t inherit=%t",
+			roleName, canLogin, isSuperuser, canCreateDB, canCreateRole, canReplicate, canBypassRLS, inherits)
+	}
+
+	var ownsDatabase, ownsSchema bool
+	var ownedApplicationTables int
+	if err := fixture.pool.QueryRow(ctx, `
+		SELECT pg_get_userbyid(database.datdba) = current_user
+		FROM pg_database AS database
+		WHERE database.datname = current_database()
+	`).Scan(&ownsDatabase); err != nil {
+		t.Fatalf("check database ownership: %v", err)
+	}
+	if err := fixture.pool.QueryRow(ctx, `
+		SELECT pg_get_userbyid(namespace.nspowner) = current_user
+		FROM pg_namespace AS namespace
+		WHERE namespace.nspname = 'public'
+	`).Scan(&ownsSchema); err != nil {
+		t.Fatalf("check schema ownership: %v", err)
+	}
+	if err := fixture.pool.QueryRow(ctx, `
+		SELECT COUNT(*)
+		FROM pg_class AS relation
+		JOIN pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+		WHERE namespace.nspname = 'public'
+		  AND relation.relkind IN ('r', 'p', 'S')
+		  AND pg_get_userbyid(relation.relowner) = current_user
+	`).Scan(&ownedApplicationTables); err != nil {
+		t.Fatalf("check application table ownership: %v", err)
+	}
+	if ownsDatabase || ownsSchema || ownedApplicationTables != 0 {
+		t.Fatalf("runtime role owns database=%t schema=%t application tables=%d",
+			ownsDatabase, ownsSchema, ownedApplicationTables)
+	}
+
+	roleNameForTest := fmt.Sprintf("mapup_app_privcheck_%d", time.Now().UnixNano())
+	databaseNameForTest := fmt.Sprintf("mapup_app_privcheck_%d", time.Now().UnixNano())
+	assertRuntimePermissionDenied(t, fixture, `
+		CREATE TABLE public.mapup_app_privilege_probe (id INTEGER)
+	`)
+	assertRuntimePermissionDenied(t, fixture, `DELETE FROM vehicles WHERE id = $1`, fixture.vehicleID)
+	assertRuntimePermissionDenied(t, fixture, `TRUNCATE TABLE vehicles`)
+	assertRuntimePermissionDenied(t, fixture, `UPDATE vehicles SET vehicle_number = vehicle_number WHERE id = $1`, fixture.vehicleID)
+	assertRuntimePermissionDenied(t, fixture, `CREATE ROLE `+roleNameForTest+` LOGIN`)
+
+	if _, err := fixture.pool.Exec(ctx, `CREATE DATABASE `+databaseNameForTest); err == nil {
+		_, cleanupErr := fixture.adminPool.Exec(ctx, `DROP DATABASE `+databaseNameForTest)
+		if cleanupErr != nil {
+			t.Errorf("clean up unexpectedly created database: %v", cleanupErr)
+		}
+		t.Fatal("runtime role unexpectedly created a database")
+	} else {
+		var postgresError *pgconn.PgError
+		if !errors.As(err, &postgresError) || postgresError.Code != "42501" {
+			t.Fatalf("CREATE DATABASE error = %v, want permission denied (SQLSTATE 42501)", err)
+		}
+	}
+}
+
+func assertRuntimePermissionDenied(t *testing.T, fixture *locationFixture, statement string, args ...any) {
+	t.Helper()
+	tx, err := fixture.pool.Begin(context.Background())
+	if err != nil {
+		t.Fatalf("begin privilege check transaction: %v", err)
+	}
+	defer tx.Rollback(context.Background())
+
+	if _, err := tx.Exec(context.Background(), statement, args...); err == nil {
+		t.Errorf("runtime role unexpectedly executed %q", statement)
+		return
+	} else {
+		var postgresError *pgconn.PgError
+		if !errors.As(err, &postgresError) || postgresError.Code != "42501" {
+			t.Errorf("statement %q error = %v, want permission denied (SQLSTATE 42501)", statement, err)
+		}
+	}
+}
+
 type locationFixture struct {
 	t           *testing.T
 	pool        *pgxpool.Pool
+	adminPool   *pgxpool.Pool
 	repository  *repository.VehicleRepository
 	vehicleID   string
 	geofenceID  string
@@ -637,6 +734,21 @@ func newLocationFixture(t *testing.T) *locationFixture {
 		t.Fatalf("ping test database: %v", err)
 	}
 
+	adminPool := pool
+	if adminURL := os.Getenv("TEST_DATABASE_ADMIN_URL"); adminURL != "" {
+		adminPool, err = pgxpool.New(ctx, adminURL)
+		if err != nil {
+			pool.Close()
+			t.Fatalf("create test database admin pool: %v", err)
+		}
+		if err := adminPool.Ping(ctx); err != nil {
+			adminPool.Close()
+			pool.Close()
+			t.Fatalf("ping test database admin connection: %v", err)
+		}
+	}
+
+	// The admin connection is reserved for test fixture cleanup and intentional DDL fault injection.
 	vehicleRepository := repository.NewVehicleRepository(pool)
 	vehicle, err := vehicleRepository.Create(ctx, models.CreateVehicleInput{
 		VehicleNumber: fmt.Sprintf("TEST-%d", time.Now().UnixNano()),
@@ -645,6 +757,9 @@ func newLocationFixture(t *testing.T) *locationFixture {
 		Phone:         "0000000000",
 	})
 	if err != nil {
+		if adminPool != pool {
+			adminPool.Close()
+		}
 		pool.Close()
 		t.Fatalf("create test vehicle: %v", err)
 	}
@@ -660,25 +775,31 @@ func newLocationFixture(t *testing.T) *locationFixture {
 		RETURNING id
 	`).Scan(&geofenceID)
 	if err != nil {
-		_, _ = pool.Exec(ctx, `DELETE FROM vehicles WHERE id = $1`, vehicle.ID)
+		_, _ = adminPool.Exec(ctx, `DELETE FROM vehicles WHERE id = $1`, vehicle.ID)
+		if adminPool != pool {
+			adminPool.Close()
+		}
 		pool.Close()
 		t.Fatalf("create test geofence: %v", err)
 	}
 
 	fixture := &locationFixture{
-		t: t, pool: pool, repository: vehicleRepository,
+		t: t, pool: pool, adminPool: adminPool, repository: vehicleRepository,
 		vehicleID: vehicle.ID, geofenceID: geofenceID,
 	}
 	t.Cleanup(func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cleanupCancel()
-		_, _ = pool.Exec(cleanupCtx, `DELETE FROM alerts WHERE vehicle_id = $1 OR geofence_id = $2`, fixture.vehicleID, fixture.geofenceID)
-		_, _ = pool.Exec(cleanupCtx, `DELETE FROM alert_rules WHERE vehicle_id = $1 OR geofence_id = $2`, fixture.vehicleID, fixture.geofenceID)
-		_, _ = pool.Exec(cleanupCtx, `DELETE FROM violations WHERE vehicle_id = $1`, fixture.vehicleID)
-		_, _ = pool.Exec(cleanupCtx, `DELETE FROM vehicle_geofence_states WHERE vehicle_id = $1`, fixture.vehicleID)
-		_, _ = pool.Exec(cleanupCtx, `DELETE FROM vehicle_locations WHERE vehicle_id = $1`, fixture.vehicleID)
-		_, _ = pool.Exec(cleanupCtx, `DELETE FROM vehicles WHERE id = $1`, fixture.vehicleID)
-		_, _ = pool.Exec(cleanupCtx, `DELETE FROM geofences WHERE id = $1`, fixture.geofenceID)
+		_, _ = adminPool.Exec(cleanupCtx, `DELETE FROM alerts WHERE vehicle_id = $1 OR geofence_id = $2`, fixture.vehicleID, fixture.geofenceID)
+		_, _ = adminPool.Exec(cleanupCtx, `DELETE FROM alert_rules WHERE vehicle_id = $1 OR geofence_id = $2`, fixture.vehicleID, fixture.geofenceID)
+		_, _ = adminPool.Exec(cleanupCtx, `DELETE FROM violations WHERE vehicle_id = $1`, fixture.vehicleID)
+		_, _ = adminPool.Exec(cleanupCtx, `DELETE FROM vehicle_geofence_states WHERE vehicle_id = $1`, fixture.vehicleID)
+		_, _ = adminPool.Exec(cleanupCtx, `DELETE FROM vehicle_locations WHERE vehicle_id = $1`, fixture.vehicleID)
+		_, _ = adminPool.Exec(cleanupCtx, `DELETE FROM vehicles WHERE id = $1`, fixture.vehicleID)
+		_, _ = adminPool.Exec(cleanupCtx, `DELETE FROM geofences WHERE id = $1`, fixture.geofenceID)
+		if adminPool != pool {
+			adminPool.Close()
+		}
 		pool.Close()
 	})
 	return fixture

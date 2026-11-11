@@ -40,7 +40,7 @@ func TestWebsocketPublishesCommittedMatchingAlertsAndRecoversPendingAlert(t *tes
 	if err != nil {
 		t.Fatalf("create vehicle-specific entry rule: %v", err)
 	}
-	if _, err := fixture.pool.Exec(ctx, `UPDATE alert_rules SET status = 'inactive' WHERE id = $1`, inactiveEntry.ID); err != nil {
+	if _, err := fixture.adminPool.Exec(ctx, `UPDATE alert_rules SET status = 'inactive' WHERE id = $1`, inactiveEntry.ID); err != nil {
 		t.Fatalf("deactivate vehicle-specific rule: %v", err)
 	}
 	inactiveExit, err := alertRepository.CreateRule(ctx, models.ConfigureAlertRuleInput{
@@ -51,7 +51,7 @@ func TestWebsocketPublishesCommittedMatchingAlertsAndRecoversPendingAlert(t *tes
 	if err != nil {
 		t.Fatalf("create vehicle-specific exit rule: %v", err)
 	}
-	if _, err := fixture.pool.Exec(ctx, `UPDATE alert_rules SET status = 'inactive' WHERE id = $1`, inactiveExit.ID); err != nil {
+	if _, err := fixture.adminPool.Exec(ctx, `UPDATE alert_rules SET status = 'inactive' WHERE id = $1`, inactiveExit.ID); err != nil {
 		t.Fatalf("deactivate vehicle-specific exit rule: %v", err)
 	}
 
@@ -97,10 +97,10 @@ func TestWebsocketPublishesCommittedMatchingAlertsAndRecoversPendingAlert(t *tes
 	functionName := "test_delay_alert_" + suffix
 	triggerName := "test_delay_alert_trigger_" + suffix
 	t.Cleanup(func() {
-		_, _ = fixture.pool.Exec(context.Background(), `DROP TRIGGER IF EXISTS `+triggerName+` ON alerts`)
-		_, _ = fixture.pool.Exec(context.Background(), `DROP FUNCTION IF EXISTS `+functionName+`()`)
+		_, _ = fixture.adminPool.Exec(context.Background(), `DROP TRIGGER IF EXISTS `+triggerName+` ON alerts`)
+		_, _ = fixture.adminPool.Exec(context.Background(), `DROP FUNCTION IF EXISTS `+functionName+`()`)
 	})
-	if _, err := fixture.pool.Exec(ctx, `
+	if _, err := fixture.adminPool.Exec(ctx, `
 		CREATE FUNCTION `+functionName+`() RETURNS trigger
 		LANGUAGE plpgsql AS $$
 		BEGIN
@@ -111,7 +111,7 @@ func TestWebsocketPublishesCommittedMatchingAlertsAndRecoversPendingAlert(t *tes
 	`); err != nil {
 		t.Fatalf("create alert delay function: %v", err)
 	}
-	if _, err := fixture.pool.Exec(ctx, `
+	if _, err := fixture.adminPool.Exec(ctx, `
 		CREATE TRIGGER `+triggerName+`
 		BEFORE INSERT ON alerts
 		FOR EACH ROW EXECUTE FUNCTION `+functionName+`()
