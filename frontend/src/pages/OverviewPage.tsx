@@ -44,6 +44,14 @@ interface DashboardData {
 }
 
 const initialData: DashboardData = { geofences: [], vehicles: [], violations: [] }
+const chartTooltipStyle = {
+  backgroundColor: 'var(--map-surface)',
+  border: '1px solid var(--map-border)',
+  borderRadius: 6,
+  color: 'var(--map-text)',
+  fontSize: 12,
+}
+const chartTooltipLabelStyle = { color: 'var(--map-text)', fontWeight: 600 }
 
 export default function OverviewPage() {
   const [data, setData] = useState(initialData)
@@ -126,15 +134,15 @@ export default function OverviewPage() {
                   <AreaChart data={activity} margin={{ left: -18, right: 8, top: 10 }}>
                     <defs>
                       <linearGradient id="activity-fill" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="#777F62" stopOpacity={0.24} />
-                        <stop offset="100%" stopColor="#777F62" stopOpacity={0.015} />
+                        <stop offset="0%" stopColor="var(--map-primary)" stopOpacity={0.2} />
+                        <stop offset="100%" stopColor="var(--map-primary)" stopOpacity={0.01} />
                       </linearGradient>
                     </defs>
                     <CartesianGrid strokeDasharray="3 5" vertical={false} stroke="var(--map-border)" />
                     <XAxis dataKey="hour" axisLine={false} tickLine={false} tick={{ fill: 'var(--map-muted)', fontSize: 11 }} />
                     <YAxis allowDecimals={false} axisLine={false} tickLine={false} tick={{ fill: 'var(--map-muted)', fontSize: 11 }} />
-                    <ChartTooltip />
-                    <Area type="monotone" dataKey="events" stroke="#777F62" strokeWidth={2} fill="url(#activity-fill)" />
+                    <ChartTooltip contentStyle={chartTooltipStyle} labelStyle={chartTooltipLabelStyle} />
+                    <Area type="monotone" dataKey="events" stroke="var(--map-primary)" strokeWidth={2} fill="url(#activity-fill)" />
                   </AreaChart>
                 </ResponsiveContainer>
               )}
@@ -156,8 +164,8 @@ export default function OverviewPage() {
                     <CartesianGrid strokeDasharray="3 5" vertical={false} stroke="var(--map-border)" />
                     <XAxis dataKey="event" axisLine={false} tickLine={false} tick={{ fill: 'var(--map-muted)', fontSize: 12 }} />
                     <YAxis allowDecimals={false} axisLine={false} tickLine={false} tick={{ fill: 'var(--map-muted)', fontSize: 11 }} />
-                    <ChartTooltip />
-                    <Bar dataKey="count" fill="#B76E4C" radius={[5, 5, 0, 0]} maxBarSize={56} />
+                    <ChartTooltip contentStyle={chartTooltipStyle} labelStyle={chartTooltipLabelStyle} />
+                    <Bar dataKey="count" fill="var(--map-secondary)" radius={[4, 4, 0, 0]} maxBarSize={48} />
                   </BarChart>
                 </ResponsiveContainer>
               )}
@@ -180,8 +188,8 @@ export default function OverviewPage() {
                     <CartesianGrid strokeDasharray="3 5" vertical={false} stroke="var(--map-border)" />
                     <XAxis dataKey="day" axisLine={false} tickLine={false} tick={{ fill: 'var(--map-muted)', fontSize: 11 }} />
                     <YAxis allowDecimals={false} axisLine={false} tickLine={false} tick={{ fill: 'var(--map-muted)', fontSize: 11 }} />
-                    <ChartTooltip />
-                    <Area type="monotone" dataKey="count" stroke="#A3443F" fill="#A3443F" fillOpacity={0.1} strokeWidth={2} />
+                    <ChartTooltip contentStyle={chartTooltipStyle} labelStyle={chartTooltipLabelStyle} />
+                    <Area type="monotone" dataKey="count" stroke="var(--map-primary)" fill="var(--map-primary)" fillOpacity={0.09} strokeWidth={2} />
                   </AreaChart>
                 </ResponsiveContainer>
               )}

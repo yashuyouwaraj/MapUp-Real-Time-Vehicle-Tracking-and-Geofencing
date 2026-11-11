@@ -1,18 +1,12 @@
 import { useEffect, useRef } from 'react'
 import L from 'leaflet'
 import { MapContainer, Marker, Polygon, Popup, TileLayer, useMap, useMapEvents } from 'react-leaflet'
+import { useTheme } from '@mui/material'
 import type { Coordinate, Geofence, VehicleLocationResponse } from '../types/api'
 
 export interface MappedVehicle {
   vehicle: VehicleLocationResponse
   location: NonNullable<VehicleLocationResponse['current_location']>
-}
-
-const categoryColors: Record<string, string> = {
-  delivery_zone: '#777F62',
-  restricted_zone: '#A3443F',
-  toll_zone: '#B76E4C',
-  customer_area: '#557D8A',
 }
 
 const vehicleIcon = new L.DivIcon({
@@ -47,6 +41,13 @@ export function MapView({
   center?: [number, number]
   height?: number
 }) {
+  const theme = useTheme()
+  const categoryColors: Record<string, string> = {
+    delivery_zone: theme.palette.primary.main,
+    restricted_zone: theme.palette.error.main,
+    toll_zone: theme.palette.secondary.main,
+    customer_area: theme.palette.info.main,
+  }
   const actualCenter = center ?? getDefaultCenter(geofences, vehicles)
   const safeDrawPoints = drawPoints?.filter(([latitude, longitude]) => Number.isFinite(latitude) && Number.isFinite(longitude))
   return (
@@ -59,7 +60,7 @@ export function MapView({
         <FitMap geofences={geofences} vehicles={vehicles} />
         {onMapClick && <MapClickHandler onClick={onMapClick} />}
         {geofences.map((geofence) => {
-          const color = categoryColors[geofence.category] ?? '#777F62'
+          const color = categoryColors[geofence.category] ?? theme.palette.primary.main
           return (
             <Polygon
               key={geofence.id}
@@ -104,7 +105,7 @@ export function MapView({
             {safeDrawPoints.length > 1 && (
               <Polygon
                 positions={safeDrawPoints}
-                pathOptions={{ color: '#B76E4C', fillOpacity: 0.08, dashArray: '5 6' }}
+                pathOptions={{ color: theme.palette.secondary.main, fillOpacity: 0.08, dashArray: '5 6' }}
               />
             )}
           </>
