@@ -17,6 +17,14 @@ type fakeLocationRepository struct {
 	getErr       error
 }
 
+type fakeAlertPublisher struct {
+	notifications int
+}
+
+func (p *fakeAlertPublisher) Notify() {
+	p.notifications++
+}
+
 func (r fakeLocationRepository) UpdateLocation(context.Context, models.UpdateVehicleLocationInput) (models.VehicleLocationUpdateResult, error) {
 	return r.updateResult, r.updateErr
 }
@@ -105,5 +113,38 @@ func TestLocationServicePreservesNotFound(t *testing.T) {
 	})
 	if !errors.Is(err, models.ErrVehicleNotFound) {
 		t.Fatalf("expected vehicle-not-found error, got %v", err)
+	}
+}
+
+func TestLocationServiceNotifiesPublisherOnlyWhenAlertsWerePersisted(t *testing.T) {
+	tests := []struct {
+		name              string
+		alertsGenerated   bool
+		wantNotifications int
+	}{
+		{name: "matching rule generated alert", alertsGenerated: true, wantNotifications: 1},
+		{name: "no matching alert", alertsGenerated: false, wantNotifications: 0},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			repository := fakeLocationRepository{
+				updateResult: models.VehicleLocationUpdateResult{
+					VehicleID: "veh_test", LocationUpdated: true,
+					AlertsGenerated: test.alertsGenerated,
+				},
+			}
+			publisher := &fakeAlertPublisher{}
+			service := NewLocationService(repository, publisher)
+			_, err := service.Update(context.Background(), models.UpdateVehicleLocationInput{
+				VehicleID: "veh_test", Latitude: 0, Longitude: 0, Timestamp: time.Now(),
+			})
+			if err != nil {
+				t.Fatalf("Update() error = %v", err)
+			}
+			if publisher.notifications != test.wantNotifications {
+				t.Errorf("publisher notifications = %d, want %d",
+					publisher.notifications, test.wantNotifications)
+			}
+		})
 	}
 }

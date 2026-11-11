@@ -35,3 +35,8 @@ type ConfiguredAlertRule struct {
 	Status        string
 	CreatedAt     time.Time
 }
+
+type PendingAlert struct {
+	ID      string
+	Payload []byte
+}

@@ -20,6 +20,7 @@ import (
 	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/repository"
 	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/vehicle"
 	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/violation"
+	websockethub "github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/websocket"
 )
 
 func main() {
@@ -59,15 +60,33 @@ func run(logger *slog.Logger) error {
 	vehicleHandler := handlers.NewVehicleHandler(vehicleService, logger)
 	router.POST("/vehicles", vehicleHandler.Create)
 	router.GET("/vehicles", vehicleHandler.List)
-	locationService := vehicle.NewLocationService(vehicleRepository)
-	locationHandler := handlers.NewVehicleLocationHandler(locationService, logger)
-	router.POST("/vehicles/location", locationHandler.Update)
-	router.GET("/vehicles/location/:vehicle_id", locationHandler.Get)
 	alertRepository := repository.NewAlertRepository(pool)
 	alertService := alert.NewService(alertRepository)
 	alertHandler := handlers.NewAlertHandler(alertService, logger)
 	router.POST("/alerts/configure", alertHandler.Configure)
 	router.GET("/alerts", alertHandler.List)
+	hub := websockethub.NewHub(logger)
+	dispatcher := alert.NewDispatcher(alertRepository, hub, logger, time.Second)
+	dispatcherCtx, cancelDispatcher := context.WithCancel(context.Background())
+	dispatcherDone := make(chan struct{})
+	go func() {
+		defer close(dispatcherDone)
+		dispatcher.Run(dispatcherCtx)
+	}()
+	defer func() {
+		cancelDispatcher()
+		<-dispatcherDone
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := hub.Shutdown(shutdownCtx); err != nil {
+			logger.Error("shut down websocket hub", "error", err)
+		}
+	}()
+	locationService := vehicle.NewLocationService(vehicleRepository, dispatcher)
+	locationHandler := handlers.NewVehicleLocationHandler(locationService, logger)
+	router.POST("/vehicles/location", locationHandler.Update)
+	router.GET("/vehicles/location/:vehicle_id", locationHandler.Get)
+	router.GET("/ws/alerts", hub.Handler)
 	violationRepository := repository.NewViolationRepository(pool)
 	violationService := violation.NewService(violationRepository)
 	violationHandler := handlers.NewViolationHandler(violationService, logger)
@@ -105,6 +124,15 @@ func run(logger *slog.Logger) error {
 		defer cancel()
 		if err := server.Shutdown(ctx); err != nil {
 			return fmt.Errorf("shut down HTTP server: %w", err)
+		}
+		cancelDispatcher()
+		select {
+		case <-dispatcherDone:
+		case <-ctx.Done():
+			return fmt.Errorf("stop alert dispatcher: %w", ctx.Err())
+		}
+		if err := hub.Shutdown(ctx); err != nil {
+			return err
 		}
 		if err := <-serverErr; err != nil {
 			return fmt.Errorf("serve HTTP: %w", err)

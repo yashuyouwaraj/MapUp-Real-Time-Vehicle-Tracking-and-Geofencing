@@ -120,3 +120,45 @@ func (r *AlertRepository) ListRules(ctx context.Context, geofenceID, vehicleID s
 	}
 	return rules, nil
 }
+
+func (r *AlertRepository) ListPendingAlerts(ctx context.Context, limit int) ([]models.PendingAlert, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT id, payload_json
+		FROM alerts
+		WHERE delivered_at IS NULL
+		ORDER BY created_at, id
+		LIMIT $1
+	`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("query pending alerts: %w", err)
+	}
+	defer rows.Close()
+
+	alerts := make([]models.PendingAlert, 0)
+	for rows.Next() {
+		var alert models.PendingAlert
+		if err := rows.Scan(&alert.ID, &alert.Payload); err != nil {
+			return nil, fmt.Errorf("scan pending alert: %w", err)
+		}
+		alerts = append(alerts, alert)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate pending alerts: %w", err)
+	}
+	return alerts, nil
+}
+
+func (r *AlertRepository) MarkAlertDelivered(ctx context.Context, alertID string) error {
+	tag, err := r.pool.Exec(ctx, `
+		UPDATE alerts
+		SET delivered_at = clock_timestamp()
+		WHERE id = $1 AND delivered_at IS NULL
+	`, alertID)
+	if err != nil {
+		return fmt.Errorf("mark alert delivered: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("mark alert delivered: alert %s no longer pending", alertID)
+	}
+	return nil
+}

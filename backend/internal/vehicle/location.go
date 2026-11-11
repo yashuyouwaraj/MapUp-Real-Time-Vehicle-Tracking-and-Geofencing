@@ -16,12 +16,21 @@ type LocationRepository interface {
 	GetLocation(ctx context.Context, vehicleID string) (models.VehicleLocationDetails, error)
 }
 
-type LocationService struct {
-	repository LocationRepository
+type AlertPublisher interface {
+	Notify()
 }
 
-func NewLocationService(repository LocationRepository) *LocationService {
-	return &LocationService{repository: repository}
+type LocationService struct {
+	repository LocationRepository
+	publisher  AlertPublisher
+}
+
+func NewLocationService(repository LocationRepository, publishers ...AlertPublisher) *LocationService {
+	service := &LocationService{repository: repository}
+	if len(publishers) > 0 {
+		service.publisher = publishers[0]
+	}
+	return service
 }
 
 func (s *LocationService) Update(ctx context.Context, input models.UpdateVehicleLocationInput) (models.VehicleLocationUpdateResult, error) {
@@ -44,6 +53,9 @@ func (s *LocationService) Update(ctx context.Context, input models.UpdateVehicle
 	}
 	if err != nil {
 		return models.VehicleLocationUpdateResult{}, fmt.Errorf("update vehicle location: %w", err)
+	}
+	if result.AlertsGenerated && s.publisher != nil {
+		s.publisher.Notify()
 	}
 	return result, nil
 }

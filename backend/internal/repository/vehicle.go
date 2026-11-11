@@ -188,6 +188,7 @@ func (r *VehicleRepository) UpdateLocation(ctx context.Context, input models.Upd
 	currentInside := make(map[string]struct{})
 	geofencesByID := make(map[string]geofenceMembership, len(activeGeofences))
 	currentGeofences := make([]models.CurrentGeofence, 0)
+	alertsGenerated := false
 	for _, current := range activeGeofences {
 		geofencesByID[current.id] = current
 		if current.isInside {
@@ -205,9 +206,11 @@ func (r *VehicleRepository) UpdateLocation(ctx context.Context, input models.Upd
 				if err := insertViolation(ctx, tx, vehicleID, current.id, "entry", input); err != nil {
 					return models.VehicleLocationUpdateResult{}, err
 				}
-				if err := insertMatchingAlerts(ctx, tx, vehicleID, vehicleNumber, driverName, current, "entry", input); err != nil {
+				inserted, err := insertMatchingAlerts(ctx, tx, vehicleID, vehicleNumber, driverName, current, "entry", input)
+				if err != nil {
 					return models.VehicleLocationUpdateResult{}, err
 				}
+				alertsGenerated = alertsGenerated || inserted
 			}
 		}
 
@@ -237,9 +240,11 @@ func (r *VehicleRepository) UpdateLocation(ctx context.Context, input models.Upd
 			if !ok {
 				return models.VehicleLocationUpdateResult{}, fmt.Errorf("load exited geofence %s: missing active geofence metadata", geofenceID)
 			}
-			if err := insertMatchingAlerts(ctx, tx, vehicleID, vehicleNumber, driverName, geofence, "exit", input); err != nil {
+			inserted, err := insertMatchingAlerts(ctx, tx, vehicleID, vehicleNumber, driverName, geofence, "exit", input)
+			if err != nil {
 				return models.VehicleLocationUpdateResult{}, err
 			}
+			alertsGenerated = alertsGenerated || inserted
 		}
 	}
 
@@ -250,6 +255,7 @@ func (r *VehicleRepository) UpdateLocation(ctx context.Context, input models.Upd
 		VehicleID:        vehicleID,
 		LocationUpdated:  true,
 		CurrentGeofences: currentGeofences,
+		AlertsGenerated:  alertsGenerated,
 	}, nil
 }
 
@@ -262,8 +268,8 @@ func insertMatchingAlerts(
 	geofence geofenceMembership,
 	eventType string,
 	input models.UpdateVehicleLocationInput,
-) error {
-	_, err := tx.Exec(ctx, `
+) (bool, error) {
+	tag, err := tx.Exec(ctx, `
 		INSERT INTO alerts (id, alert_rule_id, vehicle_id, geofence_id, event_type, payload_json)
 		SELECT generated.id, rule.id, $1, $2, $3,
 		       jsonb_build_object(
@@ -297,9 +303,9 @@ func insertMatchingAlerts(
 	`, vehicleID, geofence.id, eventType, input.Timestamp, vehicleNumber, driverName,
 		geofence.name, geofence.category, input.Latitude, input.Longitude)
 	if err != nil {
-		return fmt.Errorf("insert matching %s alerts: %w", eventType, err)
+		return false, fmt.Errorf("insert matching %s alerts: %w", eventType, err)
 	}
-	return nil
+	return tag.RowsAffected() > 0, nil
 }
 
 func insertViolation(

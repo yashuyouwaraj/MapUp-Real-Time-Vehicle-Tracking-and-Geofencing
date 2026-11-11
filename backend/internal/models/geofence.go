@@ -69,6 +69,7 @@ type VehicleLocationUpdateResult struct {
 	VehicleID        string
 	LocationUpdated  bool
 	CurrentGeofences []CurrentGeofence
+	AlertsGenerated  bool
 }
 
 type VehicleLocationDetails struct {
