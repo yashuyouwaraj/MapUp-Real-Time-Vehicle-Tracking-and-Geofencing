@@ -3,15 +3,16 @@ services:
     image: postgis/postgis:16-3.4
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-geofencing}
-      POSTGRES_USER: ${POSTGRES_USER:-mapup}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mapup_dev_password}
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in your local .env file}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your local .env file}
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./backend/migrations/001_enable_postgis.sql:/docker-entrypoint-initdb.d/001_enable_postgis.sql:ro
+      - ./backend/migrations/002_application_schema.sql:/docker-entrypoint-initdb.d/002_application_schema.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-mapup} -d ${POSTGRES_DB:-geofencing}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB:-geofencing}"]
       interval: 5s
       timeout: 5s
       retries: 10
