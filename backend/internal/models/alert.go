@@ -25,12 +25,12 @@ type AlertRule struct {
 	CreatedAt  time.Time
 }
 
-type AlertRecord struct {
+type ConfiguredAlertRule struct {
 	ID            string
 	GeofenceID    string
 	GeofenceName  string
-	VehicleID     string
-	VehicleNumber string
+	VehicleID     *string
+	VehicleNumber *string
 	EventType     string
 	Status        string
 	CreatedAt     time.Time

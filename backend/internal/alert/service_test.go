@@ -16,8 +16,8 @@ func (r fakeRepository) CreateRule(context.Context, models.ConfigureAlertRuleInp
 	return models.AlertRule{}, r.createErr
 }
 
-func (fakeRepository) ListAlerts(context.Context, string, string) ([]models.AlertRecord, error) {
-	return []models.AlertRecord{}, nil
+func (fakeRepository) ListRules(context.Context, string, string) ([]models.ConfiguredAlertRule, error) {
+	return []models.ConfiguredAlertRule{}, nil
 }
 
 func TestConfigureValidatesRequiredFieldsAndEventType(t *testing.T) {

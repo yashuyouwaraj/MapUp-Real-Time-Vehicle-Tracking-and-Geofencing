@@ -37,7 +37,7 @@ func IsConflictError(err error) bool {
 
 type Repository interface {
 	CreateRule(ctx context.Context, input models.ConfigureAlertRuleInput) (models.AlertRule, error)
-	ListAlerts(ctx context.Context, geofenceID, vehicleID string) ([]models.AlertRecord, error)
+	ListRules(ctx context.Context, geofenceID, vehicleID string) ([]models.ConfiguredAlertRule, error)
 }
 
 type Service struct {
@@ -71,10 +71,10 @@ func (s *Service) Configure(ctx context.Context, input models.ConfigureAlertRule
 	return rule, nil
 }
 
-func (s *Service) List(ctx context.Context, geofenceID, vehicleID string) ([]models.AlertRecord, error) {
-	alerts, err := s.repository.ListAlerts(ctx, geofenceID, vehicleID)
+func (s *Service) List(ctx context.Context, geofenceID, vehicleID string) ([]models.ConfiguredAlertRule, error) {
+	rules, err := s.repository.ListRules(ctx, geofenceID, vehicleID)
 	if err != nil {
-		return nil, fmt.Errorf("list alerts: %w", err)
+		return nil, fmt.Errorf("list alert rules: %w", err)
 	}
-	return alerts, nil
+	return rules, nil
 }

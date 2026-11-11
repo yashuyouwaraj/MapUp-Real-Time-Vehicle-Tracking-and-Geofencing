@@ -82,42 +82,41 @@ func (r *AlertRepository) CreateRule(ctx context.Context, input models.Configure
 	return rule, nil
 }
 
-func (r *AlertRepository) ListAlerts(ctx context.Context, geofenceID, vehicleID string) ([]models.AlertRecord, error) {
+func (r *AlertRepository) ListRules(ctx context.Context, geofenceID, vehicleID string) ([]models.ConfiguredAlertRule, error) {
 	rows, err := r.pool.Query(ctx, `
-		SELECT alert.id, alert.geofence_id, geofence.name, alert.vehicle_id,
-		       vehicle.vehicle_number, alert.event_type, rule.status, alert.created_at
-		FROM alerts AS alert
-		JOIN alert_rules AS rule ON rule.id = alert.alert_rule_id
-		JOIN geofences AS geofence ON geofence.id = alert.geofence_id
-		JOIN vehicles AS vehicle ON vehicle.id = alert.vehicle_id
-		WHERE ($1 = '' OR alert.geofence_id = $1)
-		  AND ($2 = '' OR alert.vehicle_id = $2)
-		ORDER BY alert.created_at DESC, alert.id DESC
+		SELECT rule.id, rule.geofence_id, geofence.name, rule.vehicle_id,
+		       vehicle.vehicle_number, rule.event_type, rule.status, rule.created_at
+		FROM alert_rules AS rule
+		JOIN geofences AS geofence ON geofence.id = rule.geofence_id
+		LEFT JOIN vehicles AS vehicle ON vehicle.id = rule.vehicle_id
+		WHERE ($1 = '' OR rule.geofence_id = $1)
+		  AND ($2 = '' OR rule.vehicle_id = $2)
+		ORDER BY rule.created_at DESC, rule.id DESC
 	`, geofenceID, vehicleID)
 	if err != nil {
-		return nil, fmt.Errorf("query alerts: %w", err)
+		return nil, fmt.Errorf("query alert rules: %w", err)
 	}
 	defer rows.Close()
 
-	alerts := make([]models.AlertRecord, 0)
+	rules := make([]models.ConfiguredAlertRule, 0)
 	for rows.Next() {
-		var alert models.AlertRecord
+		var rule models.ConfiguredAlertRule
 		if err := rows.Scan(
-			&alert.ID,
-			&alert.GeofenceID,
-			&alert.GeofenceName,
-			&alert.VehicleID,
-			&alert.VehicleNumber,
-			&alert.EventType,
-			&alert.Status,
-			&alert.CreatedAt,
+			&rule.ID,
+			&rule.GeofenceID,
+			&rule.GeofenceName,
+			&rule.VehicleID,
+			&rule.VehicleNumber,
+			&rule.EventType,
+			&rule.Status,
+			&rule.CreatedAt,
 		); err != nil {
-			return nil, fmt.Errorf("scan alert: %w", err)
+			return nil, fmt.Errorf("scan alert rule: %w", err)
 		}
-		alerts = append(alerts, alert)
+		rules = append(rules, rule)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate alerts: %w", err)
+		return nil, fmt.Errorf("iterate alert rules: %w", err)
 	}
-	return alerts, nil
+	return rules, nil
 }

@@ -17,21 +17,25 @@ import (
 )
 
 type fakeAlertService struct {
-	rule      models.AlertRule
-	alerts    []models.AlertRecord
-	configErr error
-	listErr   error
+	rule         models.AlertRule
+	rules        []models.ConfiguredAlertRule
+	configErr    error
+	listErr      error
+	listGeofence string
+	listVehicle  string
 }
 
 func (s fakeAlertService) Configure(context.Context, models.ConfigureAlertRuleInput) (models.AlertRule, error) {
 	return s.rule, s.configErr
 }
 
-func (s fakeAlertService) List(context.Context, string, string) ([]models.AlertRecord, error) {
-	return s.alerts, s.listErr
+func (s *fakeAlertService) List(_ context.Context, geofenceID, vehicleID string) ([]models.ConfiguredAlertRule, error) {
+	s.listGeofence = geofenceID
+	s.listVehicle = vehicleID
+	return s.rules, s.listErr
 }
 
-func newAlertTestHandler(service fakeAlertService) *AlertHandler {
+func newAlertTestHandler(service *fakeAlertService) *AlertHandler {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	return NewAlertHandler(service, logger)
 }
@@ -39,7 +43,7 @@ func newAlertTestHandler(service fakeAlertService) *AlertHandler {
 func TestConfigureAlertResponseMatchesAssignmentAndGlobalRule(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	router.POST("/alerts/configure", newAlertTestHandler(fakeAlertService{
+	router.POST("/alerts/configure", newAlertTestHandler(&fakeAlertService{
 		rule: models.AlertRule{
 			ID: "rule_test", GeofenceID: "geo_test", VehicleID: nil,
 			EventType: "both", Status: "active",
@@ -75,7 +79,7 @@ func TestAlertErrorResponsesIncludeTimeNSAndHideInternalErrors(t *testing.T) {
 		name       string
 		register   func(*gin.Engine, *AlertHandler)
 		request    *http.Request
-		service    fakeAlertService
+		service    *fakeAlertService
 		wantStatus int
 	}{
 		{
@@ -92,7 +96,7 @@ func TestAlertErrorResponsesIncludeTimeNSAndHideInternalErrors(t *testing.T) {
 				router.POST("/alerts/configure", handler.Configure)
 			},
 			request:    httptest.NewRequest(http.MethodPost, "/alerts/configure", strings.NewReader(`{"geofence_id":"geo_test","event_type":"entry"}`)),
-			service:    fakeAlertService{configErr: errors.New("private database detail")},
+			service:    &fakeAlertService{configErr: errors.New("private database detail")},
 			wantStatus: http.StatusInternalServerError,
 		},
 		{
@@ -102,7 +106,7 @@ func TestAlertErrorResponsesIncludeTimeNSAndHideInternalErrors(t *testing.T) {
 			},
 			request: httptest.NewRequest(http.MethodPost, "/alerts/configure",
 				strings.NewReader(`{"geofence_id":"missing","event_type":"entry"}`)),
-			service:    fakeAlertService{configErr: models.ErrGeofenceNotFound},
+			service:    &fakeAlertService{configErr: models.ErrGeofenceNotFound},
 			wantStatus: http.StatusNotFound,
 		},
 		{
@@ -111,7 +115,7 @@ func TestAlertErrorResponsesIncludeTimeNSAndHideInternalErrors(t *testing.T) {
 				router.GET("/alerts", handler.List)
 			},
 			request:    httptest.NewRequest(http.MethodGet, "/alerts", nil),
-			service:    fakeAlertService{listErr: errors.New("private database detail")},
+			service:    &fakeAlertService{listErr: errors.New("private database detail")},
 			wantStatus: http.StatusInternalServerError,
 		},
 	}
@@ -133,10 +137,10 @@ func TestAlertErrorResponsesIncludeTimeNSAndHideInternalErrors(t *testing.T) {
 	}
 }
 
-func TestListAlertsReturnsEmptyArray(t *testing.T) {
+func TestListConfiguredAlertsReturnsEmptyArray(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	router.GET("/alerts", newAlertTestHandler(fakeAlertService{alerts: []models.AlertRecord{}}).List)
+	router.GET("/alerts", newAlertTestHandler(&fakeAlertService{rules: []models.ConfiguredAlertRule{}}).List)
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/alerts", nil))
 
@@ -152,17 +156,20 @@ func TestListAlertsReturnsEmptyArray(t *testing.T) {
 	}
 }
 
-func TestListAlertsReturnsEmptyArrayAndExpectedFields(t *testing.T) {
+func TestListConfiguredAlertsReturnsRuleFieldsAndQueryFilters(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	createdAt := time.Date(2025, 1, 15, 9, 15, 0, 0, time.UTC)
-	router := gin.New()
-	router.GET("/alerts", newAlertTestHandler(fakeAlertService{
-		alerts: []models.AlertRecord{{
-			ID: "alert_test", GeofenceID: "geo_test", GeofenceName: "Delivery",
-			VehicleID: "veh_test", VehicleNumber: "V-1", EventType: "entry",
+	vehicleID := "veh_test"
+	vehicleNumber := "V-1"
+	service := &fakeAlertService{
+		rules: []models.ConfiguredAlertRule{{
+			ID: "rule_test", GeofenceID: "geo_test", GeofenceName: "Delivery",
+			VehicleID: &vehicleID, VehicleNumber: &vehicleNumber, EventType: "entry",
 			Status: "active", CreatedAt: createdAt,
 		}},
-	}).List)
+	}
+	router := gin.New()
+	router.GET("/alerts", newAlertTestHandler(service).List)
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/alerts?geofence_id=geo_test&vehicle_id=veh_test", nil))
 	if response.Code != http.StatusOK {
@@ -176,8 +183,38 @@ func TestListAlertsReturnsEmptyArrayAndExpectedFields(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
-	if len(result.Alerts) != 1 || result.Alerts[0].AlertID != "alert_test" ||
-		result.Alerts[0].GeofenceName != "Delivery" || result.TimeNS == "" {
+	if len(result.Alerts) != 1 || result.Alerts[0].AlertID != "rule_test" ||
+		result.Alerts[0].GeofenceName != "Delivery" || result.Alerts[0].VehicleID == nil ||
+		*result.Alerts[0].VehicleID != vehicleID || result.Alerts[0].VehicleNumber == nil ||
+		*result.Alerts[0].VehicleNumber != vehicleNumber || result.TimeNS == "" {
 		t.Fatalf("unexpected response: %+v", result)
+	}
+	if service.listGeofence != "geo_test" || service.listVehicle != "veh_test" {
+		t.Errorf("query filters = (%q, %q), want (geo_test, veh_test)", service.listGeofence, service.listVehicle)
+	}
+}
+
+func TestListConfiguredGlobalRuleReturnsNullVehicleFields(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.GET("/alerts", newAlertTestHandler(&fakeAlertService{
+		rules: []models.ConfiguredAlertRule{{
+			ID: "rule_global", GeofenceID: "geo_test", GeofenceName: "Delivery",
+			EventType: "both", Status: "active",
+		}},
+	}).List)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/alerts", nil))
+
+	var result struct {
+		Alerts []map[string]json.RawMessage `json:"alerts"`
+		TimeNS string                       `json:"time_ns"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(result.Alerts) != 1 || string(result.Alerts[0]["vehicle_id"]) != "null" ||
+		string(result.Alerts[0]["vehicle_number"]) != "null" || result.TimeNS == "" {
+		t.Fatalf("unexpected global-rule response: %+v", result)
 	}
 }

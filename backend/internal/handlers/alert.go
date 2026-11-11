@@ -14,7 +14,7 @@ import (
 
 type AlertService interface {
 	Configure(ctx context.Context, input models.ConfigureAlertRuleInput) (models.AlertRule, error)
-	List(ctx context.Context, geofenceID, vehicleID string) ([]models.AlertRecord, error)
+	List(ctx context.Context, geofenceID, vehicleID string) ([]models.ConfiguredAlertRule, error)
 }
 
 type AlertHandler struct {
@@ -50,8 +50,8 @@ type alertListItem struct {
 	AlertID       string    `json:"alert_id"`
 	GeofenceID    string    `json:"geofence_id"`
 	GeofenceName  string    `json:"geofence_name"`
-	VehicleID     string    `json:"vehicle_id"`
-	VehicleNumber string    `json:"vehicle_number"`
+	VehicleID     *string   `json:"vehicle_id"`
+	VehicleNumber *string   `json:"vehicle_number"`
 	EventType     string    `json:"event_type"`
 	Status        string    `json:"status"`
 	CreatedAt     time.Time `json:"created_at"`
@@ -104,15 +104,15 @@ func (h *AlertHandler) Configure(c *gin.Context) {
 
 func (h *AlertHandler) List(c *gin.Context) {
 	start := time.Now()
-	alerts, err := h.service.List(c.Request.Context(), c.Query("geofence_id"), c.Query("vehicle_id"))
+	rules, err := h.service.List(c.Request.Context(), c.Query("geofence_id"), c.Query("vehicle_id"))
 	if err != nil {
 		h.logger.Error("list alerts failed", "error", err)
 		writeGeofenceError(c, http.StatusInternalServerError, "unable to retrieve alerts", start)
 		return
 	}
 
-	items := make([]alertListItem, 0, len(alerts))
-	for _, item := range alerts {
+	items := make([]alertListItem, 0, len(rules))
+	for _, item := range rules {
 		items = append(items, alertListItem{
 			AlertID:       item.ID,
 			GeofenceID:    item.GeofenceID,

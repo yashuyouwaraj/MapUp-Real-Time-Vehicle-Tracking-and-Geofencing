@@ -280,8 +280,39 @@ func TestAlertRulesMatchTransitionsAndVehicleScope(t *testing.T) {
 	}); !errors.Is(err, models.ErrAlertRuleDuplicate) {
 		t.Fatalf("duplicate global rule error = %v, want ErrAlertRuleDuplicate", err)
 	}
-	if empty, err := alertRepository.ListAlerts(ctx, fixture.geofenceID, ""); err != nil || len(empty) != 0 {
-		t.Fatalf("alerts before transitions = %v, error %v; want empty", empty, err)
+	configuredRules, err := alertRepository.ListRules(ctx, fixture.geofenceID, "")
+	if err != nil {
+		t.Fatalf("list configured rules before transitions: %v", err)
+	}
+	if len(configuredRules) != 5 {
+		t.Fatalf("configured rules before transitions = %d, want 5", len(configuredRules))
+	}
+	foundGlobal, foundSpecific := false, false
+	for _, rule := range configuredRules {
+		switch rule.ID {
+		case rules["global-entry"], rules["global-exit"], rules["global-both"]:
+			foundGlobal = foundGlobal || rule.VehicleID == nil && rule.VehicleNumber == nil
+		case rules["first-vehicle"]:
+			foundSpecific = rule.VehicleID != nil && *rule.VehicleID == fixture.vehicleID &&
+				rule.VehicleNumber != nil && *rule.VehicleNumber != ""
+		}
+	}
+	if !foundGlobal || !foundSpecific {
+		t.Fatalf("configured global/specific rule fields missing: %+v", configuredRules)
+	}
+	filteredByVehicle, err := alertRepository.ListRules(ctx, "", fixture.vehicleID)
+	if err != nil {
+		t.Fatalf("filter configured rules by vehicle: %v", err)
+	}
+	if len(filteredByVehicle) != 1 || filteredByVehicle[0].ID != rules["first-vehicle"] {
+		t.Fatalf("vehicle-filtered rules = %+v, want only vehicle-specific rule", filteredByVehicle)
+	}
+	emptyRules, err := alertRepository.ListRules(ctx, "geo_missing_test", "")
+	if err != nil {
+		t.Fatalf("list missing-geofence rules: %v", err)
+	}
+	if len(emptyRules) != 0 {
+		t.Fatalf("missing-geofence filter returned %d rules, want empty", len(emptyRules))
 	}
 
 	for _, coordinates := range [][2]float64{{0.5, 0.5}, {0.5, 0.4}, {0.5, 2}, {0.5, 0.5}} {
@@ -353,20 +384,21 @@ func TestAlertRulesMatchTransitionsAndVehicleScope(t *testing.T) {
 		}
 	}
 
-	filtered, err := alertRepository.ListAlerts(ctx, fixture.geofenceID, fixture.vehicleID)
+	configuredAfterTransitions, err := alertRepository.ListRules(ctx, fixture.geofenceID, "")
 	if err != nil {
-		t.Fatalf("list first-vehicle alerts: %v", err)
+		t.Fatalf("list configured rules after transitions: %v", err)
 	}
-	if len(filtered) != 5 {
-		t.Fatalf("first-vehicle alert list has %d rows, want 5", len(filtered))
+	if len(configuredAfterTransitions) != 5 {
+		t.Fatalf("configured rule count after generated alerts = %d, want 5", len(configuredAfterTransitions))
 	}
-	for i := 1; i < len(filtered); i++ {
-		if filtered[i-1].CreatedAt.Before(filtered[i].CreatedAt) {
-			t.Errorf("alerts are not newest-first: %v before %v", filtered[i-1].CreatedAt, filtered[i].CreatedAt)
-		} else if filtered[i-1].CreatedAt.Equal(filtered[i].CreatedAt) &&
-			filtered[i-1].ID < filtered[i].ID {
-			t.Errorf("alerts with equal timestamps are not ordered by descending ID: %q before %q",
-				filtered[i-1].ID, filtered[i].ID)
+	for i := 1; i < len(configuredAfterTransitions); i++ {
+		if configuredAfterTransitions[i-1].CreatedAt.Before(configuredAfterTransitions[i].CreatedAt) {
+			t.Errorf("configured rules are not newest-first: %v before %v",
+				configuredAfterTransitions[i-1].CreatedAt, configuredAfterTransitions[i].CreatedAt)
+		} else if configuredAfterTransitions[i-1].CreatedAt.Equal(configuredAfterTransitions[i].CreatedAt) &&
+			configuredAfterTransitions[i-1].ID < configuredAfterTransitions[i].ID {
+			t.Errorf("rules with equal timestamps are not ordered by descending ID: %q before %q",
+				configuredAfterTransitions[i-1].ID, configuredAfterTransitions[i].ID)
 		}
 	}
 
