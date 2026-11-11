@@ -87,7 +87,7 @@ func TestFirstOutsideUpdateThenEntry(t *testing.T) {
 	}
 }
 
-func TestLocationTransactionRollsBackOnViolationFailure(t *testing.T) {
+func TestLocationTransactionRollsBackAndReleasesAdvisoryLock(t *testing.T) {
 	fixture := newLocationFixture(t)
 	ctx := context.Background()
 	if _, err := fixture.repository.UpdateLocation(ctx, fixture.location(2, 2)); err != nil {
@@ -139,6 +139,21 @@ func TestLocationTransactionRollsBackOnViolationFailure(t *testing.T) {
 	if isInside {
 		t.Error("geofence state changed despite transaction rollback")
 	}
+
+	if _, err := fixture.pool.Exec(ctx, `DROP TRIGGER `+triggerName+` ON violations`); err != nil {
+		t.Fatalf("remove failure trigger: %v", err)
+	}
+	if _, err := fixture.pool.Exec(ctx, `DROP FUNCTION `+functionName+`()`); err != nil {
+		t.Fatalf("remove failure function: %v", err)
+	}
+	retryCtx, retryCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer retryCancel()
+	if _, err := fixture.repository.UpdateLocation(retryCtx, fixture.location(0.5, 0.5)); err != nil {
+		t.Fatalf("location update after rollback: %v", err)
+	}
+	if got := fixture.violationCount(t); got != 1 {
+		t.Errorf("violation rows after retry = %d, want 1", got)
+	}
 }
 
 func TestConcurrentLocationUpdatesSerializeTransitions(t *testing.T) {
@@ -182,6 +197,93 @@ func TestConcurrentLocationUpdatesSerializeTransitions(t *testing.T) {
 	}
 	if (events[0] == "entry") != isInside {
 		t.Errorf("final state is_inside=%t inconsistent with sole %s transition", isInside, events[0])
+	}
+}
+
+func TestLocationUpdateWaitsForSameVehicleAdvisoryLock(t *testing.T) {
+	fixture := newLocationFixture(t)
+	ctx := context.Background()
+
+	lockTx, err := fixture.pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin lock transaction: %v", err)
+	}
+	defer lockTx.Rollback(context.Background())
+	if _, err := lockTx.Exec(ctx, `
+		SELECT pg_advisory_xact_lock(hashtextextended($1, 0))
+	`, fixture.vehicleID); err != nil {
+		t.Fatalf("acquire vehicle advisory lock: %v", err)
+	}
+
+	started := make(chan struct{})
+	updateDone := make(chan error, 1)
+	go func() {
+		close(started)
+		updateCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, err := fixture.repository.UpdateLocation(updateCtx, fixture.location(2, 2))
+		updateDone <- err
+	}()
+	<-started
+
+	select {
+	case err := <-updateDone:
+		t.Fatalf("update completed while same vehicle lock was held: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	if err := lockTx.Commit(ctx); err != nil {
+		t.Fatalf("release vehicle advisory lock: %v", err)
+	}
+	select {
+	case err := <-updateDone:
+		if err != nil {
+			t.Fatalf("location update after lock release: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("location update did not proceed after lock release")
+	}
+}
+
+func TestDifferentVehiclesUseIndependentAdvisoryLocks(t *testing.T) {
+	fixture := newLocationFixture(t)
+	ctx := context.Background()
+
+	otherVehicle, err := fixture.repository.Create(ctx, models.CreateVehicleInput{
+		VehicleNumber: fmt.Sprintf("TEST-%d", time.Now().UnixNano()),
+		DriverName:    "Second Integration Test",
+		VehicleType:   "car",
+		Phone:         "0000000000",
+	})
+	if err != nil {
+		t.Fatalf("create second vehicle: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = fixture.pool.Exec(context.Background(), `DELETE FROM vehicle_locations WHERE vehicle_id = $1`, otherVehicle.ID)
+		_, _ = fixture.pool.Exec(context.Background(), `DELETE FROM vehicles WHERE id = $1`, otherVehicle.ID)
+	})
+
+	lockTx, err := fixture.pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin lock transaction: %v", err)
+	}
+	defer lockTx.Rollback(context.Background())
+	if _, err := lockTx.Exec(ctx, `
+		SELECT pg_advisory_xact_lock(hashtextextended($1, 0))
+	`, fixture.vehicleID); err != nil {
+		t.Fatalf("acquire first vehicle advisory lock: %v", err)
+	}
+
+	updateCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	_, err = fixture.repository.UpdateLocation(updateCtx, models.UpdateVehicleLocationInput{
+		VehicleID: otherVehicle.ID,
+		Latitude:  2,
+		Longitude: 2,
+		Timestamp: time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatalf("update different vehicle while first vehicle lock is held: %v", err)
 	}
 }
 

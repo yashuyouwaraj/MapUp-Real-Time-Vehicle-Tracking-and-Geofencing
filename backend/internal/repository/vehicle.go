@@ -97,13 +97,20 @@ func (r *VehicleRepository) UpdateLocation(ctx context.Context, input models.Upd
 	defer tx.Rollback(context.Background())
 
 	var vehicleID, vehicleNumber, driverName string
-	// The row lock serializes updates in transaction-arrival order. The supplied
+	// A fixed-seed 64-bit hash gives each ID a stable key; transaction end releases it.
+	// A hash collision only serializes unrelated vehicles and cannot weaken the lock.
+	if _, err := tx.Exec(ctx, `
+		SELECT pg_advisory_xact_lock(hashtextextended($1, 0))
+	`, input.VehicleID); err != nil {
+		return models.VehicleLocationUpdateResult{}, fmt.Errorf("lock vehicle location updates: %w", err)
+	}
+
+	// The advisory lock serializes updates in transaction-arrival order. The supplied
 	// timestamp is retained as event time; older events are not rejected by the assignment contract.
 	if err := tx.QueryRow(ctx, `
 		SELECT id, vehicle_number, driver_name
 		FROM vehicles
 		WHERE id = $1
-		FOR UPDATE
 	`, input.VehicleID).Scan(&vehicleID, &vehicleNumber, &driverName); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return models.VehicleLocationUpdateResult{}, models.ErrVehicleNotFound
