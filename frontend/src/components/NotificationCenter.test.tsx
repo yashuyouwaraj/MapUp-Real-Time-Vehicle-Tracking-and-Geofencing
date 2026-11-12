@@ -98,9 +98,36 @@ describe('NotificationCenter', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Mark all as read' }))
 
     expect(screen.getByText('All caught up')).toBeDefined()
-    expect(screen.getByRole('button', { name: /Read entry event for KA-01-AB-1234/ })).toBeDefined()
+    expect(screen.getByText('No unread notifications')).toBeDefined()
+    expect(screen.queryByRole('button', { name: /entry event for KA-01-AB-1234/ })).toBeNull()
     fireEvent.keyDown(screen.getByRole('dialog', { name: 'Notifications' }), { key: 'Escape' })
     expect(await screen.findByRole('button', { name: 'Notifications' })).toBeDefined()
+  })
+
+  it('only displays unread notifications and keeps them newest-first', async () => {
+    sessionStorage.setItem('mapup.notification-read-state.v1', JSON.stringify(['event-1']))
+    renderNotificationCenter()
+    fireEvent.click(await screen.findByRole('button', { name: 'Notifications (1 unread)' }))
+
+    expect(screen.queryByText('KA-01-AB-1234 · Entry')).toBeNull()
+    expect(screen.getByText('KA-02-CD-5678 · Exit')).toBeDefined()
+  })
+
+  it('keeps older unread notifications available in a scrollable list', async () => {
+    const events = Array.from({ length: 10 }, (_, index) => ({
+      ...firstEvent,
+      event_id: `event-${index}`,
+      vehicle: { ...firstEvent.vehicle, vehicle_number: `Vehicle ${index}` },
+      timestamp: new Date(Date.UTC(2026, 10, 12, 10, index)).toISOString(),
+    }))
+    renderNotificationCenter(events)
+    fireEvent.click(await screen.findByRole('button', { name: 'Notifications (10 unread)' }))
+
+    const list = screen.getByRole('list')
+    const items = screen.getAllByRole('button', { name: /^Unread/ })
+    expect(list.className).toContain('notification-list')
+    expect(items).toHaveLength(10)
+    expect(items[0].getAttribute('aria-label')).toContain('Vehicle 9')
   })
 
   it('shows a useful empty state when history and live notifications are empty', async () => {

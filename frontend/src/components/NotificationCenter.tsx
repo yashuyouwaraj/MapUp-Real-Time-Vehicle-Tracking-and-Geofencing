@@ -4,7 +4,6 @@ import {
   Badge,
   Box,
   Button,
-  Chip,
   CircularProgress,
   Divider,
   IconButton,
@@ -31,6 +30,9 @@ export function NotificationCenter() {
     markNotificationRead,
     markAllNotificationsRead,
   } = useAppData()
+  const unreadNotifications = notifications.filter(
+    ({ event_id }) => !readNotificationIDs.has(event_id),
+  )
   const [anchorEl, setAnchorEl] = useState<HTMLButtonElement | null>(null)
   const open = Boolean(anchorEl)
 
@@ -81,16 +83,23 @@ export function NotificationCenter() {
           className="notification-center"
         >
           <Box className="notification-center-heading">
-            <Box>
-              <Typography variant="subtitle1" sx={{ fontWeight: 650 }}>Notifications</Typography>
-              <Typography variant="caption" color="text.secondary">
-                {unreadNotificationCount > 0
-                  ? `${unreadNotificationCount} unread`
-                  : 'All caught up'}
-              </Typography>
+            <Box className="notification-heading-content">
+              <Box className="notification-heading-icon" aria-hidden="true">
+                <NotificationsOutlined />
+              </Box>
+              <Box>
+                <Typography variant="subtitle1" sx={{ fontWeight: 650 }}>Notifications</Typography>
+                <Typography variant="caption" color="text.secondary">
+                  {unreadNotificationCount > 0
+                    ? `${unreadNotificationCount} unread`
+                    : 'All caught up'}
+                </Typography>
+              </Box>
             </Box>
             {unreadNotificationCount > 0 && (
-              <Button size="small" onClick={markAllNotificationsRead}>Mark all as read</Button>
+              <Button size="small" variant="text" onClick={markAllNotificationsRead}>
+                Mark all as read
+              </Button>
             )}
           </Box>
           <Divider />
@@ -100,27 +109,30 @@ export function NotificationCenter() {
               <CircularProgress size={20} />
               <Typography variant="body2" color="text.secondary">Loading recent events…</Typography>
             </Box>
-          ) : notifications.length === 0 ? (
+          ) : unreadNotifications.length === 0 ? (
             <Box className="notification-empty">
               <NotificationsOutlined color="disabled" />
-              <Typography variant="body2" sx={{ fontWeight: 600 }}>No geofence notifications</Typography>
+              <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                {notifications.length > 0 ? 'No unread notifications' : 'No geofence notifications'}
+              </Typography>
               <Typography variant="caption" color="text.secondary">
-                New entry and exit events will appear here.
+                {notifications.length > 0
+                  ? 'You’re all caught up. New entry and exit events will appear here.'
+                  : 'New entry and exit events will appear here.'}
               </Typography>
             </Box>
           ) : (
             <List disablePadding className="notification-list">
-              {notifications.map((notification) => {
-                const read = readNotificationIDs.has(notification.event_id)
+              {unreadNotifications.map((notification) => {
                 return (
                   <ListItemButton
                     key={notification.event_id}
                     component="button"
-                    aria-label={`${read ? 'Read' : 'Unread'} ${notification.event_type} event for ${notification.vehicle.vehicle_number || notification.vehicle.vehicle_id} at ${notification.geofence.geofence_name}`}
-                    className={`notification-item ${read ? 'is-read' : 'is-unread'}`}
+                    aria-label={`Unread ${notification.event_type} event for ${notification.vehicle.vehicle_number || notification.vehicle.vehicle_id} at ${notification.geofence.geofence_name}`}
+                    className="notification-item"
                     onClick={() => openAlertHistory(notification)}
                   >
-                    <Box className={`notification-state-dot ${read ? 'is-read' : 'is-unread'}`} aria-hidden="true" />
+                    <Box className="notification-state-dot" aria-hidden="true" />
                     <ListItemText
                       primary={
                         <Typography variant="body2" className="notification-event-title">
@@ -136,12 +148,6 @@ export function NotificationCenter() {
                           <span>{formatTimestamp(notification.timestamp)}</span>
                         </>
                       }
-                    />
-                    <Chip
-                      size="small"
-                      label={read ? 'Read' : 'Unread'}
-                      color={read ? 'default' : 'secondary'}
-                      variant="outlined"
                     />
                   </ListItemButton>
                 )
