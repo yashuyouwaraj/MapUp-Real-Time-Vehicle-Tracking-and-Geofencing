@@ -129,34 +129,78 @@ deployment publicly.
 
 ## Run locally with Go and Vite
 
-The Go server reads process environment variables; it does not automatically
-load `.env`. Create the environment values in the PowerShell process without
-printing them, then start the server:
+Prerequisites:
+
+- Windows PowerShell.
+- Node.js and npm supported by the Vite 8 toolchain (Node.js 20.19+ or
+  22.12+; npm is included with Node.js).
+- Go 1.25 or newer.
+- A ready local PostgreSQL/PostGIS database. The root `.env` must contain the
+  direct-host `DATABASE_URL` and backend authentication settings. The backend
+  launcher does not start, restart, or modify PostgreSQL.
+
+Open two PowerShell terminals in the project root (or any other directory).
+Run one command in each terminal:
 
 ```powershell
-Set-Location 'E:\Assignments\Geofencing & Real-time Alert System\backend'
-$envFile = Get-Content ..\.env
-foreach ($key in @('DATABASE_URL', 'AUTH_USERNAME', 'AUTH_PASSWORD', 'AUTH_SECRET')) {
-    $line = $envFile | Where-Object { $_ -match "^$key=" } | Select-Object -First 1
-    if ($line) { [Environment]::SetEnvironmentVariable($key, $line.Substring($key.Length + 1), 'Process') }
-}
-$env:GIN_MODE = 'debug'
-$env:AUTH_COOKIE_SECURE = 'false'
-go run ./cmd/server
+.\start-backend.ps1
 ```
-
-In another terminal:
 
 ```powershell
-Set-Location 'E:\Assignments\Geofencing & Real-time Alert System\frontend'
-npm ci
-npm run dev
+.\start-frontend.ps1
 ```
 
-Vite serves the frontend on its local development port and proxies `/api` and
-`/ws` to the backend on port 8080. Open the Vite URL shown in the terminal and
-sign in with `AUTH_USERNAME` and `AUTH_PASSWORD`. The backend `/health`
-endpoint is liveness; `/ready` checks database readiness.
+The backend launcher reads the required runtime settings from the existing
+root `.env` into its process environment without displaying their values. It
+downloads Go modules, verifies their integrity, performs a read-only database
+readiness check, and runs the existing Go server entry point. It uses
+`SERVER_PORT` from `.env` or the application's default `8080`.
+
+The frontend launcher prints the Node.js and npm versions. It checks the
+installed dependency tree against `package.json` and `package-lock.json`; it
+runs `npm ci` in `frontend` only when dependencies are absent or inconsistent.
+It then runs the existing Vite development script without silently selecting
+a different port.
+
+- Frontend: `http://localhost:5173`
+- Backend: `http://127.0.0.1:8080` (or the configured `SERVER_PORT`)
+- Backend liveness: `http://127.0.0.1:8080/health`
+- Backend readiness: `http://127.0.0.1:8080/ready`
+
+Replace `8080` in the health and readiness URLs if `SERVER_PORT` is configured
+to a different value.
+
+Vite proxies `/api` and `/ws` to the backend on port 8080 by default. If
+`SERVER_PORT` is changed, set `VITE_DEV_PROXY_TARGET` in the frontend's Vite
+environment to the matching backend origin. Sign in with `AUTH_USERNAME` and
+`AUTH_PASSWORD` from the local environment.
+
+Press **Ctrl+C** in each terminal to stop that server.
+
+### Local startup troubleshooting
+
+- **Node.js or npm not found:** install a supported Node.js release with npm,
+  reopen PowerShell, and retry. The script does not install software globally.
+- **Go not found:** install Go 1.25 or newer, ensure `go.exe` is on `PATH`,
+  reopen PowerShell, and retry.
+- **Frontend dependency check or `npm ci` fails:** check network access and
+  that `frontend/package.json` and `frontend/package-lock.json` are present
+  and consistent. The script does not modify dependencies when the installed
+  tree already matches the lockfile.
+- **Database check fails:** confirm the existing PostgreSQL service is
+  running and healthy (`docker compose ps postgres` if it is managed by this
+  Compose project). Confirm `DATABASE_URL` in the root `.env` is the
+  direct-host URL (normally `127.0.0.1:5433`), not
+  `DATABASE_URL_DOCKER` (the Compose-only hostname). The startup script never
+  starts, restarts, or changes the database container or volume.
+- **A configured port is occupied:** stop the process using that port or
+  deliberately update the corresponding local configuration. The frontend
+  refuses to silently switch away from Vite's configured/default port.
+
+For the production-style local Docker workflow, including the existing
+PostgreSQL Compose service and named volume, see [Run the local Compose
+deployment](#run-the-local-compose-deployment). Do not use `docker compose
+down -v` on the persistent database.
 
 ## Run the local Compose deployment
 

@@ -609,6 +609,23 @@ func TestOutOfOrderLocationTimestampUsesArrivalOrderForState(t *testing.T) {
 		t.Fatalf("current location timestamp = %+v, want older event timestamp %s",
 			details.CurrentLocation, older.Timestamp)
 	}
+
+	vehicles, err := repository.NewVehicleRepository(fixture.pool).List(ctx)
+	if err != nil {
+		t.Fatalf("list vehicles after older event: %v", err)
+	}
+	for _, listedVehicle := range vehicles {
+		if listedVehicle.ID != fixture.vehicleID {
+			continue
+		}
+		if listedVehicle.CurrentLocation == nil ||
+			!listedVehicle.CurrentLocation.Timestamp.Equal(older.Timestamp) {
+			t.Fatalf("listed current location = %+v, want latest-arrival timestamp %s",
+				listedVehicle.CurrentLocation, older.Timestamp)
+		}
+		return
+	}
+	t.Fatalf("vehicle %s missing from vehicle list", fixture.vehicleID)
 }
 
 func TestRuntimeRoleHasOnlyRequiredPrivileges(t *testing.T) {
@@ -663,16 +680,25 @@ func TestRuntimeRoleHasOnlyRequiredPrivileges(t *testing.T) {
 			ownsDatabase, ownsSchema, ownedApplicationTables)
 	}
 
+	var hasAlertTableUpdate bool
 	var hasAlertStatusUpdate, hasAlertEventTypeUpdate bool
+	var hasAlertVehicleUpdate, hasAlertGeofenceUpdate, hasAlertCreatedAtUpdate bool
 	if err := fixture.pool.QueryRow(ctx, `
-		SELECT has_column_privilege(current_user, 'public.alert_rules', 'status', 'UPDATE'),
-		       has_column_privilege(current_user, 'public.alert_rules', 'event_type', 'UPDATE')
-	`).Scan(&hasAlertStatusUpdate, &hasAlertEventTypeUpdate); err != nil {
+		SELECT has_table_privilege(current_user, 'public.alert_rules', 'UPDATE'),
+		       has_column_privilege(current_user, 'public.alert_rules', 'status', 'UPDATE'),
+		       has_column_privilege(current_user, 'public.alert_rules', 'event_type', 'UPDATE'),
+		       has_column_privilege(current_user, 'public.alert_rules', 'vehicle_id', 'UPDATE'),
+		       has_column_privilege(current_user, 'public.alert_rules', 'geofence_id', 'UPDATE'),
+		       has_column_privilege(current_user, 'public.alert_rules', 'created_at', 'UPDATE')
+	`).Scan(&hasAlertTableUpdate, &hasAlertStatusUpdate, &hasAlertEventTypeUpdate,
+		&hasAlertVehicleUpdate, &hasAlertGeofenceUpdate, &hasAlertCreatedAtUpdate); err != nil {
 		t.Fatalf("check alert-rule column privileges: %v", err)
 	}
-	if !hasAlertStatusUpdate || hasAlertEventTypeUpdate {
-		t.Fatalf("alert-rule update privileges status/event_type = %t/%t, want true/false",
-			hasAlertStatusUpdate, hasAlertEventTypeUpdate)
+	if hasAlertTableUpdate || !hasAlertStatusUpdate || hasAlertEventTypeUpdate ||
+		hasAlertVehicleUpdate || hasAlertGeofenceUpdate || hasAlertCreatedAtUpdate {
+		t.Fatalf("alert_rules UPDATE privileges table/status/event_type/vehicle_id/geofence_id/created_at = %t/%t/%t/%t/%t/%t, want false/true/false/false/false/false",
+			hasAlertTableUpdate, hasAlertStatusUpdate, hasAlertEventTypeUpdate,
+			hasAlertVehicleUpdate, hasAlertGeofenceUpdate, hasAlertCreatedAtUpdate)
 	}
 
 	roleNameForTest := fmt.Sprintf("mapup_app_privcheck_%d", time.Now().UnixNano())
@@ -684,6 +710,8 @@ func TestRuntimeRoleHasOnlyRequiredPrivileges(t *testing.T) {
 	assertRuntimePermissionDenied(t, fixture, `TRUNCATE TABLE vehicles`)
 	assertRuntimePermissionDenied(t, fixture, `UPDATE vehicles SET vehicle_number = vehicle_number WHERE id = $1`, fixture.vehicleID)
 	assertRuntimePermissionDenied(t, fixture, `UPDATE alert_rules SET event_type = event_type WHERE id = $1`, "rule_missing")
+	assertRuntimePermissionDenied(t, fixture, `UPDATE alert_rules SET geofence_id = geofence_id WHERE id = $1`, "rule_missing")
+	assertRuntimePermissionDenied(t, fixture, `UPDATE alert_rules SET status = status, event_type = event_type WHERE id = $1`, "rule_missing")
 	assertRuntimePermissionDenied(t, fixture, `CREATE ROLE `+roleNameForTest+` LOGIN`)
 
 	if _, err := fixture.pool.Exec(ctx, `CREATE DATABASE `+databaseNameForTest); err == nil {

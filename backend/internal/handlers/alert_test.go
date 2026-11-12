@@ -14,19 +14,23 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/alert"
+	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/auth"
 	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/models"
 )
 
 type fakeAlertService struct {
-	rule         models.AlertRule
-	rules        []models.ConfiguredAlertRule
-	configErr    error
-	listErr      error
-	listGeofence string
-	listVehicle  string
-	eventType    string
-	statusErr    error
-	history      models.AlertHistory
+	rule          models.AlertRule
+	rules         []models.ConfiguredAlertRule
+	configErr     error
+	listErr       error
+	listGeofence  string
+	listVehicle   string
+	eventType     string
+	statusErr     error
+	updateCalls   int
+	updatedID     string
+	updatedStatus string
+	history       models.AlertHistory
 }
 
 func (s fakeAlertService) Configure(context.Context, models.ConfigureAlertRuleInput) (models.AlertRule, error) {
@@ -41,6 +45,9 @@ func (s *fakeAlertService) List(_ context.Context, geofenceID, vehicleID, eventT
 }
 
 func (s *fakeAlertService) UpdateStatus(_ context.Context, alertID, status string) (models.AlertRule, error) {
+	s.updateCalls++
+	s.updatedID = alertID
+	s.updatedStatus = status
 	return models.AlertRule{ID: alertID, Status: status}, s.statusErr
 }
 
@@ -237,10 +244,11 @@ func TestListConfiguredGlobalRuleReturnsNullVehicleFields(t *testing.T) {
 
 func TestUpdateAlertStatusIncludesStandardResponse(t *testing.T) {
 	gin.SetMode(gin.TestMode)
+	service := &fakeAlertService{}
 	router := gin.New()
-	router.PATCH("/alerts/:alert_id/status", newAlertTestHandler(&fakeAlertService{}).UpdateStatus)
+	router.PATCH("/alerts/:alert_id/status", newAlertTestHandler(service).UpdateStatus)
 	response := httptest.NewRecorder()
-	router.ServeHTTP(response, httptest.NewRequest(http.MethodPatch, "/alerts/rule_test/status",
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodPatch, "/alerts/rule_00000000-0000-0000-0000-000000000001/status",
 		strings.NewReader(`{"status":"inactive"}`)))
 	if response.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
@@ -249,8 +257,134 @@ func TestUpdateAlertStatusIncludesStandardResponse(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
-	if string(result["alert_id"]) != `"rule_test"` || string(result["status"]) != `"inactive"` || len(result["time_ns"]) == 0 {
+	if string(result["alert_id"]) != `"rule_00000000-0000-0000-0000-000000000001"` ||
+		string(result["status"]) != `"inactive"` || len(result["time_ns"]) == 0 ||
+		len(result) != 3 || service.updateCalls != 1 || service.updatedStatus != "inactive" {
 		t.Fatalf("unexpected status response: %s", response.Body.String())
+	}
+}
+
+func TestUpdateAlertStatusRejectsMalformedAndMissingStatusBodies(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, test := range []struct {
+		name string
+		body string
+	}{
+		{name: "malformed JSON", body: `{"status":"active"`},
+		{name: "missing status", body: `{}`},
+		{name: "null status", body: `{"status":null}`},
+		{name: "wrong status type", body: `{"status":1}`},
+		{name: "unknown field", body: `{"status":"active","enabled":true}`},
+		{name: "trailing JSON", body: `{"status":"active"}{}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			service := &fakeAlertService{}
+			router := gin.New()
+			router.PATCH("/alerts/:alert_id/status", newAlertTestHandler(service).UpdateStatus)
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, httptest.NewRequest(
+				http.MethodPatch,
+				"/alerts/rule_00000000-0000-0000-0000-000000000001/status",
+				strings.NewReader(test.body),
+			))
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want %d: %s", response.Code, http.StatusBadRequest, response.Body.String())
+			}
+			assertErrorResponseHasTimeNS(t, response)
+			if service.updateCalls != 0 {
+				t.Fatal("invalid request reached the alert service")
+			}
+		})
+	}
+}
+
+func TestUpdateAlertStatusMapsValidationAndNotFoundErrors(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, test := range []struct {
+		name       string
+		serviceErr error
+		wantStatus int
+	}{
+		{
+			name:       "invalid status",
+			serviceErr: &alert.ValidationError{Message: "status must be active or inactive"},
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:       "missing rule",
+			serviceErr: models.ErrAlertRuleNotFound,
+			wantStatus: http.StatusNotFound,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			router := gin.New()
+			router.PATCH("/alerts/:alert_id/status", newAlertTestHandler(&fakeAlertService{
+				statusErr: test.serviceErr,
+			}).UpdateStatus)
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, httptest.NewRequest(
+				http.MethodPatch,
+				"/alerts/rule_00000000-0000-0000-0000-000000000001/status",
+				strings.NewReader(`{"status":"active"}`),
+			))
+			if response.Code != test.wantStatus {
+				t.Fatalf("status = %d, want %d: %s", response.Code, test.wantStatus, response.Body.String())
+			}
+			assertErrorResponseHasTimeNS(t, response)
+		})
+	}
+}
+
+func TestUpdateAlertStatusRequiresAuthentication(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	authenticator, err := auth.New("test-user", "test-password", []byte(strings.Repeat("s", 32)), false)
+	if err != nil {
+		t.Fatalf("create test authenticator: %v", err)
+	}
+	service := &fakeAlertService{}
+	router := gin.New()
+	router.POST("/auth/login", authenticator.Login)
+	business := router.Group("")
+	business.Use(authenticator.Middleware())
+	business.PATCH("/alerts/:alert_id/status", newAlertTestHandler(service).UpdateStatus)
+
+	request := httptest.NewRequest(http.MethodPatch,
+		"/alerts/rule_00000000-0000-0000-0000-000000000001/status",
+		strings.NewReader(`{"status":"inactive"}`))
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated status update = %d, want %d", response.Code, http.StatusUnauthorized)
+	}
+	assertErrorResponseHasTimeNS(t, response)
+	if service.updateCalls != 0 {
+		t.Fatal("unauthenticated request reached the alert service")
+	}
+
+	loginResponse := httptest.NewRecorder()
+	router.ServeHTTP(loginResponse, httptest.NewRequest(http.MethodPost, "/auth/login",
+		strings.NewReader(`{"username":"test-user","password":"test-password"}`)))
+	if loginResponse.Code != http.StatusOK {
+		t.Fatalf("test login status = %d, want %d", loginResponse.Code, http.StatusOK)
+	}
+	cookies := loginResponse.Result().Cookies()
+	if len(cookies) != 1 {
+		t.Fatalf("login returned %d cookies, want one session cookie", len(cookies))
+	}
+
+	authorizedRequest := httptest.NewRequest(http.MethodPatch,
+		"/alerts/rule_00000000-0000-0000-0000-000000000001/status",
+		strings.NewReader(`{"status":"active"}`))
+	authorizedRequest.AddCookie(cookies[0])
+	authorizedResponse := httptest.NewRecorder()
+	router.ServeHTTP(authorizedResponse, authorizedRequest)
+	if authorizedResponse.Code != http.StatusOK {
+		t.Fatalf("authenticated status update = %d, want %d: %s",
+			authorizedResponse.Code, http.StatusOK, authorizedResponse.Body.String())
+	}
+	if service.updateCalls != 1 || service.updatedStatus != "active" {
+		t.Fatalf("authenticated request reached service %d times with status %q",
+			service.updateCalls, service.updatedStatus)
 	}
 }
 

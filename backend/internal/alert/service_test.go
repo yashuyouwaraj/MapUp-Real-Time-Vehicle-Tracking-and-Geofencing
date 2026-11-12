@@ -81,7 +81,8 @@ func TestConfigureMapsDuplicateRuleToConflict(t *testing.T) {
 
 func TestUpdateStatusValidatesStatusAndPreservesNotFound(t *testing.T) {
 	service := NewService(fakeRepository{updateErr: models.ErrAlertRuleNotFound})
-	if _, err := service.UpdateStatus(context.Background(), "rule_test", "inactive"); !errors.Is(err, models.ErrAlertRuleNotFound) {
+	validMissingID := "rule_00000000-0000-0000-0000-000000000000"
+	if _, err := service.UpdateStatus(context.Background(), validMissingID, "inactive"); !errors.Is(err, models.ErrAlertRuleNotFound) {
 		t.Fatalf("UpdateStatus() error = %v, want not-found error", err)
 	}
 	for _, test := range []struct {
@@ -89,10 +90,27 @@ func TestUpdateStatusValidatesStatusAndPreservesNotFound(t *testing.T) {
 		status  string
 	}{
 		{alertID: "", status: "inactive"},
-		{alertID: "rule_test", status: "deleted"},
+		{alertID: "rule_test", status: "active"},
+		{alertID: "rule_00000000-0000-0000-0000-00000000000g", status: "active"},
+		{alertID: "rule_00000000-0000-0000-0000-000000000000 ", status: "active"},
+		{alertID: validMissingID, status: "deleted"},
+		{alertID: validMissingID, status: "ACTIVE"},
+		{alertID: validMissingID, status: " active"},
+		{alertID: validMissingID, status: "inactive "},
 	} {
 		if _, err := service.UpdateStatus(context.Background(), test.alertID, test.status); !IsValidationError(err) {
 			t.Errorf("UpdateStatus(%q, %q) error = %v, want validation error", test.alertID, test.status, err)
+		}
+	}
+}
+
+func TestUpdateStatusAcceptsActivationAndDeactivationValues(t *testing.T) {
+	service := NewService(fakeRepository{})
+	alertID := "rule_00000000-0000-0000-0000-000000000001"
+	for _, status := range []string{"active", "inactive"} {
+		rule, err := service.UpdateStatus(context.Background(), alertID, status)
+		if err != nil || rule.ID != alertID || rule.Status != status {
+			t.Errorf("UpdateStatus(%q) = %+v, error %v", status, rule, err)
 		}
 	}
 }

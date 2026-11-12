@@ -64,7 +64,7 @@ func (r *VehicleRepository) List(ctx context.Context) ([]models.Vehicle, error) 
 			) AS location
 			FROM vehicle_locations AS location
 			WHERE location.vehicle_id = vehicle.id
-			ORDER BY location."timestamp" DESC, location.created_at DESC, location.id DESC
+			ORDER BY location.created_at DESC, location.id DESC
 			LIMIT 1
 		) AS latest ON TRUE
 		LEFT JOIN LATERAL (

@@ -2,7 +2,9 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"time"
@@ -154,7 +156,18 @@ func (h *AlertHandler) List(c *gin.Context) {
 func (h *AlertHandler) UpdateStatus(c *gin.Context) {
 	start := time.Now()
 	var request updateAlertStatusRequest
-	if err := c.ShouldBindJSON(&request); err != nil || request.Status == nil {
+	decoder := json.NewDecoder(c.Request.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&request); err != nil {
+		writeGeofenceError(c, http.StatusBadRequest, "invalid JSON request body", start)
+		return
+	}
+	var trailing json.RawMessage
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		writeGeofenceError(c, http.StatusBadRequest, "invalid JSON request body", start)
+		return
+	}
+	if request.Status == nil {
 		writeGeofenceError(c, http.StatusBadRequest, "status is required", start)
 		return
 	}

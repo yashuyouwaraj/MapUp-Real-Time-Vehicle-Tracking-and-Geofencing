@@ -95,8 +95,8 @@ func (s *Service) List(ctx context.Context, geofenceID, vehicleID, eventType str
 }
 
 func (s *Service) UpdateStatus(ctx context.Context, alertID, status string) (models.AlertRule, error) {
-	if strings.TrimSpace(alertID) == "" || strings.TrimSpace(alertID) != alertID {
-		return models.AlertRule{}, &ValidationError{Message: "alert_id must be a non-empty ID"}
+	if !isValidAlertRuleID(alertID) {
+		return models.AlertRule{}, &ValidationError{Message: "alert_id must be a valid rule ID"}
 	}
 	if status != "active" && status != "inactive" {
 		return models.AlertRule{}, &ValidationError{Message: "status must be active or inactive"}
@@ -106,4 +106,31 @@ func (s *Service) UpdateStatus(ctx context.Context, alertID, status string) (mod
 		return models.AlertRule{}, fmt.Errorf("update alert rule status: %w", err)
 	}
 	return rule, nil
+}
+
+func isValidAlertRuleID(alertID string) bool {
+	const prefix = "rule_"
+	if !strings.HasPrefix(alertID, prefix) {
+		return false
+	}
+	uuid := alertID[len(prefix):]
+	if len(uuid) != 36 {
+		return false
+	}
+	for index := 0; index < len(uuid); index++ {
+		value := uuid[index]
+		switch index {
+		case 8, 13, 18, 23:
+			if value != '-' {
+				return false
+			}
+		default:
+			if !(value >= '0' && value <= '9') &&
+				!(value >= 'a' && value <= 'f') &&
+				!(value >= 'A' && value <= 'F') {
+				return false
+			}
+		}
+	}
+	return true
 }

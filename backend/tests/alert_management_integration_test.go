@@ -16,6 +16,7 @@ func TestAlertRuleStatusFilteringAndGeneratedHistory(t *testing.T) {
 
 	entryRule, err := alertRepository.CreateRule(ctx, models.ConfigureAlertRuleInput{
 		GeofenceID: fixture.geofenceID,
+		VehicleID:  &fixture.vehicleID,
 		EventType:  "entry",
 	})
 	if err != nil {
@@ -38,14 +39,16 @@ func TestAlertRuleStatusFilteringAndGeneratedHistory(t *testing.T) {
 		t.Fatalf("exit-filtered rules = %+v, error %v", filtered, err)
 	}
 
-	if _, err := alertRepository.UpdateRuleStatus(ctx, entryRule.ID, "inactive"); err != nil {
+	inactiveEntryRule, err := alertRepository.UpdateRuleStatus(ctx, entryRule.ID, "inactive")
+	if err != nil {
 		t.Fatalf("deactivate entry rule: %v", err)
 	}
+	assertAlertRuleStatusOnly(t, entryRule, inactiveEntryRule, "inactive")
 	inactiveRules, err := alertRepository.ListRules(ctx, fixture.geofenceID, "", "entry")
 	if err != nil || len(inactiveRules) != 1 || inactiveRules[0].Status != "inactive" {
 		t.Fatalf("inactive rule response = %+v, error %v", inactiveRules, err)
 	}
-	if _, err := alertRepository.UpdateRuleStatus(ctx, "rule_missing", "active"); !errors.Is(err, models.ErrAlertRuleNotFound) {
+	if _, err := alertRepository.UpdateRuleStatus(ctx, "rule_00000000-0000-0000-0000-000000000000", "active"); !errors.Is(err, models.ErrAlertRuleNotFound) {
 		t.Fatalf("unknown rule error = %v, want ErrAlertRuleNotFound", err)
 	}
 
@@ -59,9 +62,11 @@ func TestAlertRuleStatusFilteringAndGeneratedHistory(t *testing.T) {
 		t.Fatalf("inactive rule generated %d alerts, want 0", count)
 	}
 
-	if _, err := alertRepository.UpdateRuleStatus(ctx, entryRule.ID, "active"); err != nil {
+	activeEntryRule, err := alertRepository.UpdateRuleStatus(ctx, entryRule.ID, "active")
+	if err != nil {
 		t.Fatalf("reactivate entry rule: %v", err)
 	}
+	assertAlertRuleStatusOnly(t, entryRule, activeEntryRule, "active")
 	if _, err := fixture.repository.UpdateLocation(ctx, fixture.location(2, 2)); err != nil {
 		t.Fatalf("exit before active-rule entry: %v", err)
 	}
@@ -109,4 +114,23 @@ func TestAlertRuleStatusFilteringAndGeneratedHistory(t *testing.T) {
 	if err != nil || inclusive.TotalCount != 1 || len(inclusive.Events) != 1 {
 		t.Fatalf("inclusive alert date filter = %+v, error %v; want one event", inclusive, err)
 	}
+}
+
+func assertAlertRuleStatusOnly(t *testing.T, before, after models.AlertRule, wantStatus string) {
+	t.Helper()
+	if before.ID != after.ID ||
+		before.GeofenceID != after.GeofenceID ||
+		!equalOptionalString(before.VehicleID, after.VehicleID) ||
+		before.EventType != after.EventType ||
+		!before.CreatedAt.Equal(after.CreatedAt) ||
+		after.Status != wantStatus {
+		t.Fatalf("status update changed unrelated rule fields: before=%+v after=%+v", before, after)
+	}
+}
+
+func equalOptionalString(left, right *string) bool {
+	if left == nil || right == nil {
+		return left == nil && right == nil
+	}
+	return *left == *right
 }

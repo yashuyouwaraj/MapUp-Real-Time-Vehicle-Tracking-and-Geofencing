@@ -367,8 +367,10 @@ timezone and inclusive boundaries.
 ### 10. PATCH /alerts/{alert_id}/status
 Activate or deactivate a configured rule without changing its matching fields.
 
-Request: `{"status":"active"}` or `{"status":"inactive"}`. Only the `status`
-column is granted for runtime updates.
+Request: `{"status":"active"}` or `{"status":"inactive"}`. The body accepts
+only the `status` property and those exact lowercase values. Malformed input or
+an invalid rule ID returns `400`; a valid ID for a missing rule returns `404`.
+Only the `status` column is granted for runtime updates.
 
 ---
 
