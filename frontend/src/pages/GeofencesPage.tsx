@@ -28,6 +28,7 @@ import DeleteOutlineOutlined from '@mui/icons-material/DeleteOutlineOutlined'
 import MapOutlined from '@mui/icons-material/MapOutlined'
 import { api, getErrorMessage } from '../api/client'
 import { EmptyState, ErrorState, LoadingState } from '../components/Feedback'
+import { GeofenceDetails } from '../components/GeofenceDetails'
 import { MapView } from '../components/MapView'
 import { PageHeader, PageAction } from '../components/PageHeader'
 import { RecordId } from '../components/RecordId'
@@ -249,9 +250,8 @@ export default function GeofencesPage() {
         <DialogContent>
           {selected && (
             <Box className="page-stack">
-              <Typography color="text.secondary">{selected.description || selected.category.replaceAll('_', ' ')}</Typography>
+              <GeofenceDetails geofence={selected} />
               <MapView geofences={[selected]} height={470} zoomAnimation={false} />
-              <Typography variant="caption" color="text.secondary">{selected.coordinates.length} boundary coordinate pairs</Typography>
             </Box>
           )}
         </DialogContent>

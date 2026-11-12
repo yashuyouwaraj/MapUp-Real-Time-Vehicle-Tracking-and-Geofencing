@@ -18,6 +18,7 @@ import {
 import AddLocationOutlined from '@mui/icons-material/AddLocationOutlined'
 import RefreshOutlined from '@mui/icons-material/RefreshOutlined'
 import { api, getErrorMessage } from '../api/client'
+import { GeofenceDetails } from '../components/GeofenceDetails'
 import { MapView, type MappedVehicle } from '../components/MapView'
 import { EmptyState, ErrorState, LoadingState } from '../components/Feedback'
 import { PageHeader } from '../components/PageHeader'
@@ -27,6 +28,7 @@ import type { Coordinate, Geofence, Vehicle } from '../types/api'
 export default function TrackingPage() {
   const [vehicles, setVehicles] = useState<Vehicle[]>([])
   const [geofences, setGeofences] = useState<Geofence[]>([])
+  const [selectedGeofence, setSelectedGeofence] = useState<Geofence | null>(null)
   const [selectedID, setSelectedID] = useState('')
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(true)
@@ -187,6 +189,7 @@ export default function TrackingPage() {
               vehicles={mappedVehicles}
               selectedVehicleID={selectedID}
               onVehicleSelect={(item) => setSelectedID(item.vehicle.id)}
+              onGeofenceSelect={setSelectedGeofence}
               height={590}
             />
             {mappedVehicles.length === 0 && geofences.length === 0 && (
@@ -272,6 +275,20 @@ export default function TrackingPage() {
           </Box>
         </Box>
       </Card>
+      <Dialog
+        open={selectedGeofence !== null}
+        onClose={() => setSelectedGeofence(null)}
+        fullWidth
+        maxWidth="sm"
+      >
+        <DialogTitle>{selectedGeofence?.name}</DialogTitle>
+        <DialogContent>
+          {selectedGeofence && <GeofenceDetails geofence={selectedGeofence} />}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setSelectedGeofence(null)}>Close</Button>
+        </DialogActions>
+      </Dialog>
       <Typography variant="caption" color="text.secondary">
         Map positions are fetched from the location endpoint; alert messages do not modify vehicle positions.
       </Typography>

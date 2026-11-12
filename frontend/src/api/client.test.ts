@@ -45,6 +45,27 @@ describe('API URL configuration', () => {
     expect(request).toHaveBeenCalledWith('/auth/ws-ticket', { public_key: 'public-key' })
   })
 
+  it('sends geofence boundary coordinates unchanged in latitude-longitude order', async () => {
+    const request = vi.spyOn(apiClient, 'post').mockResolvedValue({
+      data: { id: 'geo_1', name: 'Test zone', status: 'active', time_ns: '1' },
+    })
+    const input = {
+      name: 'Test zone',
+      description: 'Coordinate order test',
+      category: 'delivery_zone' as const,
+      coordinates: [
+        [37.7749, -122.4194],
+        [37.7849, -122.4194],
+        [37.7849, -122.4094],
+        [37.7749, -122.4194],
+      ] as [number, number][],
+    }
+
+    await api.createGeofence(input)
+
+    expect(request).toHaveBeenCalledWith('/geofences', input)
+  })
+
   it('retries transient GET failures and returns the successful response', async () => {
     const request = vi.spyOn(apiClient, 'get')
     const failure = new AxiosError('Bad Gateway', AxiosError.ERR_BAD_RESPONSE, undefined, undefined, {

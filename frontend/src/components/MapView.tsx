@@ -33,6 +33,7 @@ export function MapView({
   vehicles = [],
   selectedVehicleID,
   onVehicleSelect,
+  onGeofenceSelect,
   onMapClick,
   selectionMarker,
   drawPoints,
@@ -44,6 +45,7 @@ export function MapView({
   vehicles?: MappedVehicle[]
   selectedVehicleID?: string
   onVehicleSelect?: (vehicle: MappedVehicle) => void
+  onGeofenceSelect?: (geofence: Geofence) => void
   onMapClick?: (coordinate: Coordinate) => void
   selectionMarker?: Coordinate | null
   drawPoints?: Coordinate[]
@@ -84,6 +86,7 @@ export function MapView({
               key={geofence.id}
               positions={geofence.coordinates}
               pathOptions={{ color, fillColor: color, fillOpacity: 0.13, weight: 2 }}
+              eventHandlers={{ click: () => onGeofenceSelect?.(geofence) }}
             >
               <Popup>
                 <strong>{geofence.name}</strong><br />

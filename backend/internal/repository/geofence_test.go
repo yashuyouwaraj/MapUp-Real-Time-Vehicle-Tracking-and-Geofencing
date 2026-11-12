@@ -21,13 +21,18 @@ func TestPolygonWKTConvertsAPICoordinatesToLongitudeLatitude(t *testing.T) {
 }
 
 func TestAPICoordinatesConvertsGeoJSONLongitudeLatitude(t *testing.T) {
-	geoJSON := `{"type":"LineString","coordinates":[[-122.4194,37.7749],[-122.4194,37.7849]]}`
+	geoJSON := `{"type":"LineString","coordinates":[[-122.4194,37.7749],[-122.4194,37.7849],[-122.4094,37.7849],[-122.4194,37.7749]]}`
 	got, err := apiCoordinates(geoJSON)
 	if err != nil {
 		t.Fatalf("apiCoordinates() error = %v", err)
 	}
 
-	want := []models.Coordinate{{37.7749, -122.4194}, {37.7849, -122.4194}}
+	want := []models.Coordinate{
+		{37.7749, -122.4194},
+		{37.7849, -122.4194},
+		{37.7849, -122.4094},
+		{37.7749, -122.4194},
+	}
 	if len(got) != len(want) {
 		t.Fatalf("apiCoordinates() returned %d points, want %d", len(got), len(want))
 	}
