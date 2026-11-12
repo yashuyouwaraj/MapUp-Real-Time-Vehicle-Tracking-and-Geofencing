@@ -69,9 +69,9 @@ a { color: inherit; }
 .login-page { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--map-bg); }
 .login-card { width: min(100%, 410px); }
 .login-card .MuiCardContent-root { padding: 30px !important; }
-.login-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 30px; }
-.login-brand .MuiTypography-h1 { font-size: 21px; }
-.login-brand .MuiTypography-caption { display: block; margin-top: 2px; letter-spacing: .1em; }
+.login-brand { display: flex; flex-direction: column; align-items: flex-start; gap: 7px; margin-bottom: 30px; }
+.login-brand .brand-logo { width: 210px; padding: 7px 9px; border-radius: 7px; background: var(--map-sidebar); }
+.login-brand .brand-caption { color: var(--map-muted); }
 .login-form { display: grid; gap: 15px; }
 .desktop-drawer { width: 238px; flex-shrink: 0; }
 .desktop-drawer .MuiDrawer-paper,
@@ -85,10 +85,9 @@ a { color: inherit; }
 }
 .mobile-drawer .MuiDrawer-paper { width: min(82vw, 290px); }
 .sidebar-content { min-height: 100%; display: flex; flex-direction: column; padding: 22px 13px 16px; }
-.brand-lockup { display: flex; align-items: center; gap: 11px; padding: 0 10px 29px; }
-.brand-mark { width: 32px; height: 32px; display: grid; place-items: center; background: var(--map-brand); color: white; border-radius: 7px; font-size: 17px; font-weight: 750; letter-spacing: -.05em; }
-.brand-name { font-size: 17px; font-weight: 700; line-height: 1.15; letter-spacing: -.03em; }
-.brand-caption { margin-top: 3px; color: var(--map-sidebar-muted); font-size: 9px; font-weight: 620; letter-spacing: .11em; }
+.brand-lockup { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 0 10px 29px; }
+.brand-logo { display: block; width: 160px; max-width: 100%; height: auto; object-fit: contain; }
+.brand-caption { margin-top: 0; color: var(--map-sidebar-muted); font-size: 9px; font-weight: 620; letter-spacing: .11em; }
 .nav-overline { padding: 0 11px 9px; color: var(--map-sidebar-muted); font-size: 9px; font-weight: 700; letter-spacing: .12em; }
 .nav-list { display: grid; gap: 4px; }
 .nav-item { min-height: 40px; padding: 0 11px; color: var(--map-sidebar-link); border-radius: 6px !important; }
@@ -330,6 +329,7 @@ a { color: inherit; }
 
 @media (max-width: 600px) {
   body { min-width: 300px; }
+  .login-brand .brand-logo { width: 160px; }
   .header-toolbar { min-height: 58px !important; padding: 0 10px !important; gap: 5px; }
   .header-title { min-width: 0; }
   .header-title .MuiTypography-h2 { font-size: 14px; }

@@ -235,7 +235,7 @@ export default function GeofencesPage() {
             </Box>
           </Stack>
           <Box className="geofence-draw-map">
-            <MapView drawPoints={points} onMapClick={addPoint} height={540} />
+            <MapView drawPoints={points} onMapClick={addPoint} height={540} zoomAnimation={false} />
           </Box>
         </DialogContent>
         <DialogActions>
@@ -250,7 +250,7 @@ export default function GeofencesPage() {
           {selected && (
             <Box className="page-stack">
               <Typography color="text.secondary">{selected.description || selected.category.replaceAll('_', ' ')}</Typography>
-              <MapView geofences={[selected]} height={470} />
+              <MapView geofences={[selected]} height={470} zoomAnimation={false} />
               <Typography variant="caption" color="text.secondary">{selected.coordinates.length} boundary coordinate pairs</Typography>
             </Box>
           )}

@@ -38,6 +38,7 @@ export function MapView({
   drawPoints,
   center,
   height = 520,
+  zoomAnimation = true,
 }: {
   geofences?: Geofence[]
   vehicles?: MappedVehicle[]
@@ -48,6 +49,7 @@ export function MapView({
   drawPoints?: Coordinate[]
   center?: [number, number]
   height?: number
+  zoomAnimation?: boolean
 }) {
   const theme = useTheme()
   const categoryColors: Record<string, string> = {
@@ -62,7 +64,13 @@ export function MapView({
   const safeDrawPoints = drawPoints?.filter(isValidCoordinate)
   return (
     <div className="map-frame" style={{ height }}>
-      <MapContainer center={actualCenter} zoom={hasMapCoordinates ? 11 : 2} scrollWheelZoom className="leaflet-map">
+      <MapContainer
+        center={actualCenter}
+        zoom={hasMapCoordinates ? 11 : 2}
+        scrollWheelZoom
+        zoomAnimation={zoomAnimation}
+        className="leaflet-map"
+      >
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"

@@ -330,6 +330,7 @@ export default function TrackingPage() {
               onMapClick={selectLocation}
               selectionMarker={selectionCoordinate}
               height={260}
+              zoomAnimation={false}
             />
             {locationError && <Alert severity="error">{locationError}</Alert>}
           </Stack>

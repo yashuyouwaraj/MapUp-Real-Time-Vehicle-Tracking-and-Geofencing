@@ -69,11 +69,8 @@ export function AppShell({
   const nav = (
     <Box className="sidebar-content">
       <Box className="brand-lockup">
-        <Box className="brand-mark">M</Box>
-        <Box>
-          <Typography className="brand-name">MapUp</Typography>
-          <Typography className="brand-caption">FLEET OPERATIONS</Typography>
-        </Box>
+        <Box component="img" className="brand-logo" src="/mapup-logo.png" alt="MapUp" />
+        <Typography className="brand-caption">FLEET OPERATIONS</Typography>
       </Box>
       <Typography className="nav-overline">WORKSPACE</Typography>
       <List className="nav-list" disablePadding>

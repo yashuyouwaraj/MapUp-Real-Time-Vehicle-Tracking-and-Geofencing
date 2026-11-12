@@ -34,11 +34,8 @@ export function LoginPage({
       <Card className="login-card">
         <CardContent>
           <Box className="login-brand">
-            <Box className="brand-mark">M</Box>
-            <Box>
-              <Typography variant="h1">MapUp</Typography>
-              <Typography variant="caption" color="text.secondary">FLEET OPERATIONS</Typography>
-            </Box>
+            <Box component="img" className="brand-logo" src="/mapup-logo.png" alt="MapUp" />
+            <Typography variant="caption" color="text.secondary" className="brand-caption">FLEET OPERATIONS</Typography>
           </Box>
           <Typography variant="h2">Sign in</Typography>
           <Typography color="text.secondary" sx={{ mt: 0.5, mb: 2.5 }}>
