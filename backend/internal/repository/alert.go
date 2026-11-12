@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/models"
@@ -82,7 +83,7 @@ func (r *AlertRepository) CreateRule(ctx context.Context, input models.Configure
 	return rule, nil
 }
 
-func (r *AlertRepository) ListRules(ctx context.Context, geofenceID, vehicleID string) ([]models.ConfiguredAlertRule, error) {
+func (r *AlertRepository) ListRules(ctx context.Context, geofenceID, vehicleID, eventType string) ([]models.ConfiguredAlertRule, error) {
 	rows, err := r.pool.Query(ctx, `
 		SELECT rule.id, rule.geofence_id, geofence.name, rule.vehicle_id,
 		       vehicle.vehicle_number, rule.event_type, rule.status, rule.created_at
@@ -91,8 +92,9 @@ func (r *AlertRepository) ListRules(ctx context.Context, geofenceID, vehicleID s
 		LEFT JOIN vehicles AS vehicle ON vehicle.id = rule.vehicle_id
 		WHERE ($1 = '' OR rule.geofence_id = $1)
 		  AND ($2 = '' OR rule.vehicle_id = $2)
+		  AND ($3 = '' OR rule.event_type = $3)
 		ORDER BY rule.created_at DESC, rule.id DESC
-	`, geofenceID, vehicleID)
+	`, geofenceID, vehicleID, eventType)
 	if err != nil {
 		return nil, fmt.Errorf("query alert rules: %w", err)
 	}
@@ -119,6 +121,102 @@ func (r *AlertRepository) ListRules(ctx context.Context, geofenceID, vehicleID s
 		return nil, fmt.Errorf("iterate alert rules: %w", err)
 	}
 	return rules, nil
+}
+
+func (r *AlertRepository) UpdateRuleStatus(ctx context.Context, alertID, status string) (models.AlertRule, error) {
+	var rule models.AlertRule
+	err := r.pool.QueryRow(ctx, `
+		UPDATE alert_rules
+		SET status = $2
+		WHERE id = $1
+		RETURNING id, geofence_id, vehicle_id, event_type, status, created_at
+	`, alertID, status).Scan(
+		&rule.ID,
+		&rule.GeofenceID,
+		&rule.VehicleID,
+		&rule.EventType,
+		&rule.Status,
+		&rule.CreatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return models.AlertRule{}, models.ErrAlertRuleNotFound
+	}
+	if err != nil {
+		return models.AlertRule{}, fmt.Errorf("update alert rule status: %w", err)
+	}
+	return rule, nil
+}
+
+func (r *AlertRepository) ListHistory(ctx context.Context, filter models.AlertHistoryFilter) (models.AlertHistory, error) {
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{
+		IsoLevel:   pgx.RepeatableRead,
+		AccessMode: pgx.ReadOnly,
+	})
+	if err != nil {
+		return models.AlertHistory{}, fmt.Errorf("begin alert history transaction: %w", err)
+	}
+	defer tx.Rollback(context.Background())
+
+	const matching = `
+		FROM alerts AS alert
+		JOIN vehicles AS vehicle ON vehicle.id = alert.vehicle_id
+		JOIN geofences AS geofence ON geofence.id = alert.geofence_id
+		WHERE ($1 = '' OR alert.vehicle_id = $1)
+		  AND ($2 = '' OR alert.geofence_id = $2)
+		  AND ($3 = '' OR alert.event_type = $3)
+		  AND ($4::TIMESTAMPTZ IS NULL OR (alert.payload_json->>'timestamp')::TIMESTAMPTZ >= $4)
+		  AND ($5::TIMESTAMPTZ IS NULL OR (alert.payload_json->>'timestamp')::TIMESTAMPTZ <= $5)
+	`
+	var history models.AlertHistory
+	history.Events = make([]models.AlertHistoryEvent, 0)
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) `+matching,
+		filter.VehicleID, filter.GeofenceID, filter.EventType, filter.StartDate, filter.EndDate,
+	).Scan(&history.TotalCount); err != nil {
+		return models.AlertHistory{}, fmt.Errorf("count alert history: %w", err)
+	}
+
+	rows, err := tx.Query(ctx, `
+		SELECT alert.id, alert.event_type, (alert.payload_json->>'timestamp')::TIMESTAMPTZ,
+		       alert.vehicle_id, vehicle.vehicle_number, vehicle.driver_name,
+		       alert.geofence_id, geofence.name, geofence.category,
+		       (alert.payload_json #>> '{location,latitude}')::DOUBLE PRECISION,
+		       (alert.payload_json #>> '{location,longitude}')::DOUBLE PRECISION
+	`+matching+`
+		ORDER BY (alert.payload_json->>'timestamp')::TIMESTAMPTZ DESC, alert.id DESC
+		LIMIT $6 OFFSET $7
+	`, filter.VehicleID, filter.GeofenceID, filter.EventType, filter.StartDate, filter.EndDate,
+		filter.Limit, filter.Offset)
+	if err != nil {
+		return models.AlertHistory{}, fmt.Errorf("query alert history: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var event models.AlertHistoryEvent
+		if err := rows.Scan(
+			&event.ID,
+			&event.EventType,
+			&event.Timestamp,
+			&event.VehicleID,
+			&event.VehicleNumber,
+			&event.DriverName,
+			&event.GeofenceID,
+			&event.GeofenceName,
+			&event.Category,
+			&event.Latitude,
+			&event.Longitude,
+		); err != nil {
+			return models.AlertHistory{}, fmt.Errorf("scan alert history: %w", err)
+		}
+		history.Events = append(history.Events, event)
+	}
+	if err := rows.Err(); err != nil {
+		return models.AlertHistory{}, fmt.Errorf("iterate alert history: %w", err)
+	}
+	rows.Close()
+	if err := tx.Commit(ctx); err != nil {
+		return models.AlertHistory{}, fmt.Errorf("commit alert history transaction: %w", err)
+	}
+	return history, nil
 }
 
 func (r *AlertRepository) ListPendingAlerts(ctx context.Context, limit int) ([]models.PendingAlert, error) {

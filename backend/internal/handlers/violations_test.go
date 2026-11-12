@@ -37,7 +37,7 @@ func TestViolationHistoryResponseMatchesREADME(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	created := time.Date(2025, 1, 15, 10, 35, 0, 0, time.UTC)
 	service := &fakeViolationHistoryService{result: models.ViolationHistory{
-		TotalCount: 8,
+		TotalCount: 8, Page: 1, Limit: 100, TotalPages: 1,
 		Violations: []models.ViolationHistoryItem{{
 			ID: "viol_111", VehicleID: "veh_456", VehicleNumber: "KA-01-AB-1234",
 			GeofenceID: "geo_123", GeofenceName: "Downtown Delivery Zone",
@@ -48,7 +48,7 @@ func TestViolationHistoryResponseMatchesREADME(t *testing.T) {
 	router.GET("/violations/history", newViolationTestHandler(service).History)
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet,
-		"/violations/history?vehicle_id=veh_456&geofence_id=geo_123&start_date=2025-01-01T00:00:00Z&end_date=2025-02-01T00:00:00Z&limit=100", nil))
+		"/violations/history?vehicle_id=veh_456&geofence_id=geo_123&start_date=2025-01-01T00:00:00Z&end_date=2025-02-01T00:00:00Z&page=1&limit=100", nil))
 	if response.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
 	}
@@ -56,12 +56,18 @@ func TestViolationHistoryResponseMatchesREADME(t *testing.T) {
 	var result struct {
 		Violations []violationHistoryItem `json:"violations"`
 		TotalCount int                    `json:"total_count"`
+		Page       int                    `json:"page"`
+		Limit      int                    `json:"limit"`
+		TotalPages int                    `json:"total_pages"`
+		HasPrevious bool                  `json:"has_previous"`
+		HasNext     bool                  `json:"has_next"`
 		TimeNS     string                 `json:"time_ns"`
 	}
 	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
-	if len(result.Violations) != 1 || result.TotalCount != 8 || result.TimeNS == "" {
+	if len(result.Violations) != 1 || result.TotalCount != 8 || result.Page != 1 ||
+		result.Limit != 100 || result.TotalPages != 1 || result.HasPrevious || result.HasNext || result.TimeNS == "" {
 		t.Fatalf("unexpected response: %+v", result)
 	}
 	item := result.Violations[0]
@@ -73,6 +79,7 @@ func TestViolationHistoryResponseMatchesREADME(t *testing.T) {
 	}
 	if !service.query.VehicleIDSet || !service.query.GeofenceIDSet ||
 		!service.query.StartDateSet || !service.query.EndDateSet ||
+		!service.query.PageSet || service.query.Page != "1" ||
 		!service.query.LimitSet || service.query.Limit != "100" {
 		t.Errorf("query parameters not passed: %+v", service.query)
 	}

@@ -11,6 +11,7 @@ services:
       - postgres_data:/var/lib/postgresql/data
       - ./backend/migrations/001_enable_postgis.sql:/docker-entrypoint-initdb.d/001_enable_postgis.sql:ro
       - ./backend/migrations/002_application_schema.sql:/docker-entrypoint-initdb.d/002_application_schema.sql:ro
+      - ./backend/migrations/003_alert_rule_status_permission.sql:/docker-entrypoint-initdb.d/003_alert_rule_status_permission.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "PGPASSWORD=\"$$POSTGRES_PASSWORD\" psql -h 127.0.0.1 -v ON_ERROR_STOP=1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\" -c 'SELECT 1' > /dev/null"]
       interval: 5s
@@ -28,6 +29,8 @@ services:
       GIN_MODE: release
       DATABASE_CONNECT_TIMEOUT: ${DATABASE_CONNECT_TIMEOUT:-5s}
       REQUEST_TIMEOUT: ${REQUEST_TIMEOUT:-15s}
+      LOCATION_RATE_LIMIT_MAX: ${LOCATION_RATE_LIMIT_MAX:-120}
+      LOCATION_RATE_LIMIT_WINDOW: ${LOCATION_RATE_LIMIT_WINDOW:-1m}
       AUTH_USERNAME: ${AUTH_USERNAME:?Set AUTH_USERNAME in .env}
       AUTH_PASSWORD: ${AUTH_PASSWORD:?Set AUTH_PASSWORD in .env}
       AUTH_SECRET: ${AUTH_SECRET:?Set AUTH_SECRET in .env}

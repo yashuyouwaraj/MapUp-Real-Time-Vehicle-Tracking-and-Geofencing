@@ -19,6 +19,7 @@ import (
 	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/database"
 	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/geofence"
 	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/handlers"
+	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/ratelimit"
 	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/repository"
 	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/vehicle"
 	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/violation"
@@ -83,6 +84,8 @@ func run(logger *slog.Logger) error {
 	alertHandler := handlers.NewAlertHandler(alertService, logger)
 	business.POST("/alerts/configure", alertHandler.Configure)
 	business.GET("/alerts", alertHandler.List)
+	business.GET("/alerts/history", alertHandler.History)
+	business.PATCH("/alerts/:alert_id/status", alertHandler.UpdateStatus)
 	hub := websockethub.NewHub(logger)
 	dispatcher := alert.NewDispatcher(alertRepository, hub, logger, time.Second)
 	dispatcherCtx, cancelDispatcher := context.WithCancel(context.Background())
@@ -102,7 +105,8 @@ func run(logger *slog.Logger) error {
 	}()
 	locationService := vehicle.NewLocationService(vehicleRepository, dispatcher)
 	locationHandler := handlers.NewVehicleLocationHandler(locationService, logger)
-	business.POST("/vehicles/location", locationHandler.Update)
+	locationLimiter := ratelimit.NewWindowLimiter(cfg.LocationRateLimitMax, cfg.LocationRateLimitWindow)
+	business.POST("/vehicles/location", handlers.LocationRateLimit(locationLimiter), locationHandler.Update)
 	business.GET("/vehicles/location/:vehicle_id", locationHandler.Get)
 	business.GET("/ws/alerts", hub.Handler)
 	violationRepository := repository.NewViolationRepository(pool)

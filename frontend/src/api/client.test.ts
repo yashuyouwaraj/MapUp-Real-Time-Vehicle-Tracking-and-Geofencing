@@ -60,4 +60,41 @@ describe('API URL configuration', () => {
 
     expect(request).toHaveBeenCalledTimes(1)
   })
+
+  it('sends alert-rule filters and updates rule status through the documented API', async () => {
+    const request = vi.spyOn(apiClient, 'get').mockResolvedValue({
+      data: { alerts: [], time_ns: '1' },
+    })
+    const patch = vi.spyOn(apiClient, 'patch').mockResolvedValue({
+      data: { alert_id: 'rule_1', status: 'inactive', time_ns: '2' },
+    })
+
+    await api.alertRules({ geofence_id: 'geo_1', event_type: 'entry' })
+    await api.updateAlertStatus('rule_1', 'inactive')
+
+    expect(request).toHaveBeenCalledWith('/alerts', {
+      params: { geofence_id: 'geo_1', vehicle_id: undefined, event_type: 'entry' },
+    })
+    expect(patch).toHaveBeenCalledWith('/alerts/rule_1/status', { status: 'inactive' })
+  })
+
+  it('requests persisted alert history with date and pagination filters', async () => {
+    const request = vi.spyOn(apiClient, 'get').mockResolvedValue({
+      data: { alerts: [], total_count: 0, page: 2, limit: 25, total_pages: 0, has_previous: true, has_next: false, time_ns: '1' },
+    })
+
+    await api.alertHistory({ event_type: 'exit', start_date: '2025-01-01T00:00:00Z', page: 2, limit: 25 })
+
+    expect(request).toHaveBeenCalledWith('/alerts/history', {
+      params: {
+        vehicle_id: undefined,
+        geofence_id: undefined,
+        event_type: 'exit',
+        start_date: '2025-01-01T00:00:00Z',
+        end_date: undefined,
+        page: 2,
+        limit: 25,
+      },
+    })
+  })
 })

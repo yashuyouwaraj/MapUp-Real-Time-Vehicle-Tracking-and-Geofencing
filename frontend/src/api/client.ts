@@ -1,6 +1,7 @@
 import axios from 'axios'
 import type {
   AlertRulesResponse,
+  AlertHistoryResponse,
   ConfigureAlertRequest,
   ConfigureAlertResponse,
   CreateGeofenceRequest,
@@ -11,6 +12,7 @@ import type {
   TimedResponse,
   UpdateVehicleLocationRequest,
   UpdateVehicleLocationResponse,
+  UpdateAlertStatusResponse,
   VehicleListResponse,
   VehicleLocationResponse,
   ViolationHistoryResponse,
@@ -108,14 +110,28 @@ export const api = {
     getWithRetry<VehicleLocationResponse>(`/vehicles/location/${encodeURIComponent(vehicleID)}`),
   updateVehicleLocation: (input: UpdateVehicleLocationRequest) =>
     apiClient.post<UpdateVehicleLocationResponse>('/vehicles/location', input).then(({ data }) => data),
-  alertRules: () => getWithRetry<AlertRulesResponse>('/alerts'),
+  alertRules: (params?: { geofence_id?: string; vehicle_id?: string; event_type?: string }) =>
+    getWithRetry<AlertRulesResponse>('/alerts', { params }),
   configureAlert: (input: ConfigureAlertRequest) =>
     apiClient.post<ConfigureAlertResponse>('/alerts/configure', input).then(({ data }) => data),
+  updateAlertStatus: (alertID: string, status: 'active' | 'inactive') =>
+    apiClient.patch<UpdateAlertStatusResponse>(`/alerts/${encodeURIComponent(alertID)}/status`, { status })
+      .then(({ data }) => data),
+  alertHistory: (params: {
+    vehicle_id?: string
+    geofence_id?: string
+    event_type?: 'entry' | 'exit'
+    start_date?: string
+    end_date?: string
+    page?: number
+    limit?: number
+  }) => getWithRetry<AlertHistoryResponse>('/alerts/history', { params }),
   violations: (params: {
     vehicle_id?: string
     geofence_id?: string
     start_date?: string
     end_date?: string
+    page?: number
     limit?: number
   }) => getWithRetry<ViolationHistoryResponse>('/violations/history', { params }),
 }

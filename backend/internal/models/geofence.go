@@ -29,13 +29,15 @@ type CreateGeofenceInput struct {
 }
 
 type Vehicle struct {
-	ID            string
-	VehicleNumber string
-	DriverName    string
-	VehicleType   string
-	Phone         string
-	Status        string
-	CreatedAt     time.Time
+	ID               string
+	VehicleNumber    string
+	DriverName       string
+	VehicleType      string
+	Phone            string
+	Status           string
+	CreatedAt        time.Time
+	CurrentLocation  *VehicleLocation
+	CurrentGeofences []CurrentGeofence
 }
 
 type CreateVehicleInput struct {
@@ -53,16 +55,16 @@ type UpdateVehicleLocationInput struct {
 }
 
 type CurrentGeofence struct {
-	GeofenceID   string
-	GeofenceName string
-	Status       string
-	Category     string
+	GeofenceID   string `json:"geofence_id"`
+	GeofenceName string `json:"geofence_name"`
+	Status       string `json:"status,omitempty"`
+	Category     string `json:"category"`
 }
 
 type VehicleLocation struct {
-	Latitude  float64
-	Longitude float64
-	Timestamp time.Time
+	Latitude  float64   `json:"latitude"`
+	Longitude float64   `json:"longitude"`
+	Timestamp time.Time `json:"timestamp"`
 }
 
 type VehicleLocationUpdateResult struct {

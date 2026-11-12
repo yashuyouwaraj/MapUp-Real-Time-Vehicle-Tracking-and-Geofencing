@@ -14,6 +14,7 @@ import (
 const (
 	defaultLimit = 50
 	maximumLimit = 500
+	defaultPage  = 1
 )
 
 type ValidationError struct {
@@ -38,6 +39,8 @@ type HistoryQuery struct {
 	StartDateSet  bool
 	EndDate       string
 	EndDateSet    bool
+	Page          string
+	PageSet       bool
 	Limit         string
 	LimitSet      bool
 }
@@ -55,7 +58,7 @@ func NewService(repository Repository) *Service {
 }
 
 func (s *Service) ListHistory(ctx context.Context, query HistoryQuery) (models.ViolationHistory, error) {
-	filter := models.ViolationHistoryFilter{Limit: defaultLimit}
+	filter := models.ViolationHistoryFilter{Page: defaultPage, Limit: defaultLimit}
 	if query.VehicleIDSet {
 		if err := validateFilterID(query.VehicleID, "vehicle_id"); err != nil {
 			return models.ViolationHistory{}, err
@@ -92,11 +95,22 @@ func (s *Service) ListHistory(ctx context.Context, query HistoryQuery) (models.V
 		}
 		filter.Limit = limit
 	}
+	if query.PageSet {
+		page, err := strconv.Atoi(query.Page)
+		if err != nil || page < 1 || page > int(^uint(0)>>1)/filter.Limit {
+			return models.ViolationHistory{}, &ValidationError{Message: "page must be a positive integer"}
+		}
+		filter.Page = page
+	}
+	filter.Offset = int64(filter.Page-1) * int64(filter.Limit)
 
 	history, err := s.repository.ListHistory(ctx, filter)
 	if err != nil {
 		return models.ViolationHistory{}, fmt.Errorf("list violation history: %w", err)
 	}
+	history.Page = filter.Page
+	history.Limit = filter.Limit
+	history.TotalPages = (history.TotalCount + filter.Limit - 1) / filter.Limit
 	return history, nil
 }
 

@@ -7,6 +7,7 @@ import (
 
 var (
 	ErrAlertRuleDuplicate = errors.New("alert rule already exists")
+	ErrAlertRuleNotFound  = errors.New("alert rule not found")
 	ErrGeofenceNotFound   = errors.New("geofence not found")
 )
 
@@ -39,4 +40,37 @@ type ConfiguredAlertRule struct {
 type PendingAlert struct {
 	ID      string
 	Payload []byte
+}
+
+type AlertHistoryFilter struct {
+	VehicleID  string
+	GeofenceID string
+	EventType  string
+	StartDate  *time.Time
+	EndDate    *time.Time
+	Page       int
+	Limit      int
+	Offset     int64
+}
+
+type AlertHistoryEvent struct {
+	ID            string
+	EventType     string
+	Timestamp     time.Time
+	VehicleID     string
+	VehicleNumber string
+	DriverName    string
+	GeofenceID    string
+	GeofenceName  string
+	Category      string
+	Latitude      float64
+	Longitude     float64
+}
+
+type AlertHistory struct {
+	Events     []AlertHistoryEvent
+	TotalCount int
+	Page       int
+	Limit      int
+	TotalPages int
 }

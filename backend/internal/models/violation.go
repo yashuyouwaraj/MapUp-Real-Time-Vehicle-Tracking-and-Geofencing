@@ -7,7 +7,9 @@ type ViolationHistoryFilter struct {
 	GeofenceID string
 	StartDate  *time.Time
 	EndDate    *time.Time
+	Page       int
 	Limit      int
+	Offset     int64
 }
 
 type ViolationHistoryItem struct {
@@ -25,4 +27,7 @@ type ViolationHistoryItem struct {
 type ViolationHistory struct {
 	Violations []ViolationHistoryItem
 	TotalCount int
+	Page       int
+	Limit      int
+	TotalPages int
 }

@@ -33,7 +33,7 @@ import { PageHeader, PageAction } from '../components/PageHeader'
 import { RecordId } from '../components/RecordId'
 import { StatusLabel } from '../components/StatusLabel'
 import { useApiRecovery } from '../hooks/useApiRecovery'
-import { validatePolygon } from '../utils/geofence'
+import { filterGeofencesByCategory, validatePolygon, type GeofenceCategoryFilter } from '../utils/geofence'
 import type { Coordinate, Geofence, CreateGeofenceRequest } from '../types/api'
 
 const categories: CreateGeofenceRequest['category'][] = ['delivery_zone', 'restricted_zone', 'toll_zone', 'customer_area']
@@ -47,6 +47,7 @@ export default function GeofencesPage() {
   const hasLoaded = useRef(false)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [selected, setSelected] = useState<Geofence | null>(null)
+  const [categoryFilter, setCategoryFilter] = useState<GeofenceCategoryFilter>('all')
   const [toast, setToast] = useState('')
   const [saving, setSaving] = useState(false)
   const [name, setName] = useState('')
@@ -79,6 +80,13 @@ export default function GeofencesPage() {
     ? apiOffline ? 'API is offline.' : 'Refreshing with the last successful data.'
     : '')
   const dataIsStale = stale || (apiOffline && hasLoadedData)
+  const visibleGeofences = filterGeofencesByCategory(geofences, categoryFilter)
+
+  useEffect(() => {
+    if (selected && categoryFilter !== 'all' && selected.category !== categoryFilter) {
+      setSelected(null)
+    }
+  }, [selected, categoryFilter])
 
   const resetForm = () => {
     setName('')
@@ -148,11 +156,23 @@ export default function GeofencesPage() {
               <Typography variant="h3">Configured geofences</Typography>
               <Typography variant="caption" color="text.secondary">{geofences.length} zones returned by the API</Typography>
             </Box>
+            <FormControl size="small" sx={{ minWidth: 190 }}>
+              <InputLabel id="geofence-list-category-label">Category</InputLabel>
+              <Select
+                labelId="geofence-list-category-label"
+                label="Category"
+                value={categoryFilter}
+                onChange={(event) => setCategoryFilter(event.target.value as GeofenceCategoryFilter)}
+              >
+                <MenuItem value="all">All categories</MenuItem>
+                {categories.map((item) => <MenuItem key={item} value={item}>{item.replaceAll('_', ' ')}</MenuItem>)}
+              </Select>
+            </FormControl>
           </Box>
-          {geofences.length === 0 ? <EmptyState title={displayError ? 'Geofence data unavailable' : 'No geofences yet'} description={displayError ? 'Connect to the backend to load configured zones.' : 'Create a geofence and draw its boundary on the map.'} /> : (
+          {visibleGeofences.length === 0 ? <EmptyState title={displayError ? 'Geofence data unavailable' : geofences.length ? 'No matching geofences' : 'No geofences yet'} description={displayError ? 'Connect to the backend to load configured zones.' : geofences.length ? 'Choose another category or select All categories.' : 'Create a geofence and draw its boundary on the map.'} /> : (
             <Table className="data-table geofence-registry-table">
               <TableHead><TableRow><TableCell>NAME</TableCell><TableCell>CATEGORY</TableCell><TableCell>DESCRIPTION</TableCell><TableCell>STATUS</TableCell><TableCell>CREATED</TableCell><TableCell /></TableRow></TableHead>
-              <TableBody>{geofences.map((geofence) => (
+              <TableBody>{visibleGeofences.map((geofence) => (
                 <TableRow key={geofence.id} hover>
                   <TableCell>
                     <Typography noWrap title={geofence.name} sx={{ fontWeight: 650 }}>{geofence.name}</Typography>

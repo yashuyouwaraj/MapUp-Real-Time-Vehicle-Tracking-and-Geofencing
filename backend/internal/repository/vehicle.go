@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -50,9 +51,35 @@ func (r *VehicleRepository) Create(ctx context.Context, input models.CreateVehic
 
 func (r *VehicleRepository) List(ctx context.Context) ([]models.Vehicle, error) {
 	rows, err := r.pool.Query(ctx, `
-		SELECT id, vehicle_number, driver_name, vehicle_type, phone, status, created_at
-		FROM vehicles
-		ORDER BY created_at DESC, id
+		SELECT vehicle.id, vehicle.vehicle_number, vehicle.driver_name, vehicle.vehicle_type,
+		       vehicle.phone, vehicle.status, vehicle.created_at,
+		       latest.location,
+		       COALESCE(membership.geofences, '[]'::JSONB)
+		FROM vehicles AS vehicle
+		LEFT JOIN LATERAL (
+			SELECT jsonb_build_object(
+				'latitude', location.latitude,
+				'longitude', location.longitude,
+				'timestamp', location."timestamp"
+			) AS location
+			FROM vehicle_locations AS location
+			WHERE location.vehicle_id = vehicle.id
+			ORDER BY location."timestamp" DESC, location.created_at DESC, location.id DESC
+			LIMIT 1
+		) AS latest ON TRUE
+		LEFT JOIN LATERAL (
+			SELECT jsonb_agg(jsonb_build_object(
+				'geofence_id', geofence.id,
+				'geofence_name', geofence.name,
+				'category', geofence.category
+			) ORDER BY geofence.name, geofence.id) AS geofences
+			FROM vehicle_geofence_states AS state
+			JOIN geofences AS geofence ON geofence.id = state.geofence_id
+			WHERE state.vehicle_id = vehicle.id
+			  AND state.is_inside
+			  AND geofence.status = 'active'
+		) AS membership ON TRUE
+		ORDER BY vehicle.created_at DESC, vehicle.id
 	`)
 	if err != nil {
 		return nil, fmt.Errorf("query vehicles: %w", err)
@@ -62,6 +89,8 @@ func (r *VehicleRepository) List(ctx context.Context) ([]models.Vehicle, error) 
 	vehicles := make([]models.Vehicle, 0)
 	for rows.Next() {
 		var vehicle models.Vehicle
+		var locationJSON []byte
+		var geofencesJSON []byte
 		if err := rows.Scan(
 			&vehicle.ID,
 			&vehicle.VehicleNumber,
@@ -70,8 +99,20 @@ func (r *VehicleRepository) List(ctx context.Context) ([]models.Vehicle, error) 
 			&vehicle.Phone,
 			&vehicle.Status,
 			&vehicle.CreatedAt,
+			&locationJSON,
+			&geofencesJSON,
 		); err != nil {
 			return nil, fmt.Errorf("scan vehicle: %w", err)
+		}
+		if len(locationJSON) > 0 {
+			vehicle.CurrentLocation = &models.VehicleLocation{}
+			if err := json.Unmarshal(locationJSON, vehicle.CurrentLocation); err != nil {
+				return nil, fmt.Errorf("decode current vehicle location: %w", err)
+			}
+		}
+		vehicle.CurrentGeofences = make([]models.CurrentGeofence, 0)
+		if err := json.Unmarshal(geofencesJSON, &vehicle.CurrentGeofences); err != nil {
+			return nil, fmt.Errorf("decode current vehicle geofences: %w", err)
 		}
 		vehicles = append(vehicles, vehicle)
 	}

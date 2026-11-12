@@ -302,6 +302,7 @@ Retrieve all configured alert rules.
 **Query Parameters**:
 - `geofence_id` (optional): Filter alerts by geofence
 - `vehicle_id` (optional): Filter alerts by vehicle
+- `event_type` (optional): Filter by `entry` or `exit`
 
 **Response**:
 ```json
@@ -324,7 +325,54 @@ Retrieve all configured alert rules.
 
 ---
 
-### 9. GET /violations/history
+### 9. GET /alerts/history
+Retrieve persisted generated alert events independently from the configured rules.
+
+**Query Parameters**: optional `vehicle_id`, `geofence_id`, `event_type`
+(`entry` or `exit`), `start_date`, `end_date`, `page` (default 1), and
+`limit` (default 50, maximum 500). Dates are ISO 8601 timestamps with a
+timezone and inclusive boundaries.
+
+**Response**:
+```json
+{
+  "alerts": [
+    {
+      "event_id": "alert_789",
+      "event_type": "entry",
+      "timestamp": "2025-01-15T10:35:00Z",
+      "vehicle": {
+        "vehicle_id": "veh_456",
+        "vehicle_number": "KA-01-AB-1234",
+        "driver_name": "John Doe"
+      },
+      "geofence": {
+        "geofence_id": "geo_123",
+        "geofence_name": "Downtown Delivery Zone",
+        "category": "delivery_zone"
+      },
+      "location": { "latitude": 37.7849, "longitude": -122.4194 }
+    }
+  ],
+  "total_count": 1,
+  "page": 1,
+  "limit": 50,
+  "total_pages": 1,
+  "has_previous": false,
+  "has_next": false,
+  "time_ns": "3456789"
+}
+```
+
+### 10. PATCH /alerts/{alert_id}/status
+Activate or deactivate a configured rule without changing its matching fields.
+
+Request: `{"status":"active"}` or `{"status":"inactive"}`. Only the `status`
+column is granted for runtime updates.
+
+---
+
+### 11. GET /violations/history
 Retrieve historical geofence entry/exit events.
 
 **Query Parameters**:
@@ -332,9 +380,13 @@ Retrieve historical geofence entry/exit events.
 - `geofence_id` (optional): Filter by geofence
 - `start_date` (optional): ISO 8601 format (e.g., `2025-01-01T00:00:00Z`)
 - `end_date` (optional): ISO 8601 format
+- `page` (optional): 1-based page number (default: 1)
 - `limit` (optional): Number of records (default: 50, max: 500)
 
-**Example**: `GET /violations/history?vehicle_id=veh_456&limit=100`
+Date boundaries are inclusive; the frontend interprets date-only filter values
+as UTC midnight for `start_date` and the final microsecond of `end_date`.
+
+**Example**: `GET /violations/history?vehicle_id=veh_456&page=2&limit=100`
 
 **Response**:
 ```json
@@ -353,6 +405,11 @@ Retrieve historical geofence entry/exit events.
     }
   ],
   "total_count": 245,
+  "page": 2,
+  "limit": 100,
+  "total_pages": 3,
+  "has_previous": true,
+  "has_next": true,
   "time_ns": "3456789"
 }
 ```
@@ -659,6 +716,8 @@ GIN_MODE=release
 DATABASE_URL=postgres://APP_USER:URL_ENCODED_PASSWORD@DB_HOST:5432/DB_NAME?sslmode=verify-full
 DATABASE_CONNECT_TIMEOUT=5s
 REQUEST_TIMEOUT=15s
+LOCATION_RATE_LIMIT_MAX=120
+LOCATION_RATE_LIMIT_WINDOW=1m
 AUTH_USERNAME=deployment-configured-user
 AUTH_PASSWORD=<deployment secret>
 AUTH_SECRET=<random deployment secret, at least 32 bytes>
@@ -675,8 +734,15 @@ Set the frontend API base to `/api` and route `/api/*` and `/ws/*` through the
 same-origin reverse proxy. Terminate TLS at a trusted load balancer or ingress,
 forward HTTP and WebSocket traffic over a private network, and use PostgreSQL
 TLS with certificate verification (`sslmode=verify-full`) for remote databases.
+Location updates are limited per backend process; use an external shared
+limiter if deploying multiple API replicas.
 No external deployment, image publication, or assignment submission has been
 performed from this workspace.
+
+## Video submission
+
+Status: not recorded or uploaded. Add the actual 30–45 minute video URL here
+after it is uploaded and sharing permissions are verified.
 
 ---
 

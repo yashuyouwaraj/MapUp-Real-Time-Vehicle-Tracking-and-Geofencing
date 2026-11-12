@@ -14,7 +14,9 @@ import (
 
 type AlertService interface {
 	Configure(ctx context.Context, input models.ConfigureAlertRuleInput) (models.AlertRule, error)
-	List(ctx context.Context, geofenceID, vehicleID string) ([]models.ConfiguredAlertRule, error)
+	List(ctx context.Context, geofenceID, vehicleID, eventType string) ([]models.ConfiguredAlertRule, error)
+	UpdateStatus(ctx context.Context, alertID, status string) (models.AlertRule, error)
+	ListHistory(ctx context.Context, query alert.HistoryQuery) (models.AlertHistory, error)
 }
 
 type AlertHandler struct {
@@ -44,6 +46,16 @@ type configureAlertResponse struct {
 type listAlertsResponse struct {
 	Alerts []alertListItem `json:"alerts"`
 	TimeNS string          `json:"time_ns"`
+}
+
+type updateAlertStatusRequest struct {
+	Status *string `json:"status"`
+}
+
+type updateAlertStatusResponse struct {
+	AlertID string `json:"alert_id"`
+	Status  string `json:"status"`
+	TimeNS  string `json:"time_ns"`
 }
 
 type alertListItem struct {
@@ -104,8 +116,17 @@ func (h *AlertHandler) Configure(c *gin.Context) {
 
 func (h *AlertHandler) List(c *gin.Context) {
 	start := time.Now()
-	rules, err := h.service.List(c.Request.Context(), c.Query("geofence_id"), c.Query("vehicle_id"))
+	rules, err := h.service.List(
+		c.Request.Context(),
+		c.Query("geofence_id"),
+		c.Query("vehicle_id"),
+		c.Query("event_type"),
+	)
 	if err != nil {
+		if alert.IsValidationError(err) {
+			writeGeofenceError(c, http.StatusBadRequest, err.Error(), start)
+			return
+		}
 		h.logger.Error("list alerts failed", "error", err)
 		writeGeofenceError(c, http.StatusInternalServerError, "unable to retrieve alerts", start)
 		return
@@ -127,5 +148,33 @@ func (h *AlertHandler) List(c *gin.Context) {
 	c.JSON(http.StatusOK, listAlertsResponse{
 		Alerts: items,
 		TimeNS: elapsedNanoseconds(start),
+	})
+}
+
+func (h *AlertHandler) UpdateStatus(c *gin.Context) {
+	start := time.Now()
+	var request updateAlertStatusRequest
+	if err := c.ShouldBindJSON(&request); err != nil || request.Status == nil {
+		writeGeofenceError(c, http.StatusBadRequest, "status is required", start)
+		return
+	}
+	rule, err := h.service.UpdateStatus(c.Request.Context(), c.Param("alert_id"), *request.Status)
+	if err != nil {
+		if alert.IsValidationError(err) {
+			writeGeofenceError(c, http.StatusBadRequest, err.Error(), start)
+			return
+		}
+		if errors.Is(err, models.ErrAlertRuleNotFound) {
+			writeGeofenceError(c, http.StatusNotFound, "alert rule not found", start)
+			return
+		}
+		h.logger.Error("update alert rule status failed", "error", err)
+		writeGeofenceError(c, http.StatusInternalServerError, "unable to update alert rule status", start)
+		return
+	}
+	c.JSON(http.StatusOK, updateAlertStatusResponse{
+		AlertID: rule.ID,
+		Status:  rule.Status,
+		TimeNS:  elapsedNanoseconds(start),
 	})
 }

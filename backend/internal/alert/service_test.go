@@ -9,15 +9,26 @@ import (
 )
 
 type fakeRepository struct {
-	createErr error
+	createErr  error
+	updateErr  error
+	history    models.AlertHistory
+	historyErr error
 }
 
 func (r fakeRepository) CreateRule(context.Context, models.ConfigureAlertRuleInput) (models.AlertRule, error) {
 	return models.AlertRule{}, r.createErr
 }
 
-func (fakeRepository) ListRules(context.Context, string, string) ([]models.ConfiguredAlertRule, error) {
+func (fakeRepository) ListRules(context.Context, string, string, string) ([]models.ConfiguredAlertRule, error) {
 	return []models.ConfiguredAlertRule{}, nil
+}
+
+func (r fakeRepository) UpdateRuleStatus(_ context.Context, alertID, status string) (models.AlertRule, error) {
+	return models.AlertRule{ID: alertID, Status: status}, r.updateErr
+}
+
+func (r fakeRepository) ListHistory(context.Context, models.AlertHistoryFilter) (models.AlertHistory, error) {
+	return r.history, r.historyErr
 }
 
 func TestConfigureValidatesRequiredFieldsAndEventType(t *testing.T) {
@@ -65,6 +76,24 @@ func TestConfigureMapsDuplicateRuleToConflict(t *testing.T) {
 	}
 	if errors.Is(err, models.ErrAlertRuleDuplicate) {
 		t.Fatal("duplicate database error should be mapped to service conflict")
+	}
+}
+
+func TestUpdateStatusValidatesStatusAndPreservesNotFound(t *testing.T) {
+	service := NewService(fakeRepository{updateErr: models.ErrAlertRuleNotFound})
+	if _, err := service.UpdateStatus(context.Background(), "rule_test", "inactive"); !errors.Is(err, models.ErrAlertRuleNotFound) {
+		t.Fatalf("UpdateStatus() error = %v, want not-found error", err)
+	}
+	for _, test := range []struct {
+		alertID string
+		status  string
+	}{
+		{alertID: "", status: "inactive"},
+		{alertID: "rule_test", status: "deleted"},
+	} {
+		if _, err := service.UpdateStatus(context.Background(), test.alertID, test.status); !IsValidationError(err) {
+			t.Errorf("UpdateStatus(%q, %q) error = %v, want validation error", test.alertID, test.status, err)
+		}
 	}
 }
 

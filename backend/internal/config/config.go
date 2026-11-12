@@ -10,15 +10,17 @@ import (
 )
 
 type Config struct {
-	DatabaseURL            string
-	ServerPort             string
-	GinMode                string
-	AuthUsername           string
-	AuthPassword           string
-	AuthSigningKey         []byte
-	AuthCookieSecure       bool
-	DatabaseConnectTimeout time.Duration
-	RequestTimeout         time.Duration
+	DatabaseURL             string
+	ServerPort              string
+	GinMode                 string
+	AuthUsername            string
+	AuthPassword            string
+	AuthSigningKey          []byte
+	AuthCookieSecure        bool
+	DatabaseConnectTimeout  time.Duration
+	RequestTimeout          time.Duration
+	LocationRateLimitMax    int
+	LocationRateLimitWindow time.Duration
 }
 
 func Load() (Config, error) {
@@ -54,6 +56,14 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	cfg.LocationRateLimitMax, err = positiveIntFromEnv("LOCATION_RATE_LIMIT_MAX", 120)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.LocationRateLimitWindow, err = durationFromEnv("LOCATION_RATE_LIMIT_WINDOW", time.Minute)
+	if err != nil {
+		return Config{}, err
+	}
 
 	port, err := strconv.Atoi(cfg.ServerPort)
 	if err != nil || port < 1 || port > 65535 {
@@ -66,6 +76,18 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("GIN_MODE must be debug, release, or test")
 	}
 	return cfg, nil
+}
+
+func positiveIntFromEnv(key string, fallback int) (int, error) {
+	value := os.Getenv(key)
+	if value == "" {
+		return fallback, nil
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil || parsed < 1 {
+		return 0, fmt.Errorf("%s must be a positive integer", key)
+	}
+	return parsed, nil
 }
 
 func durationFromEnv(key string, fallback time.Duration) (time.Duration, error) {

@@ -18,6 +18,8 @@ func setValidEnvironment(t *testing.T) {
 	t.Setenv("AUTH_COOKIE_SECURE", "")
 	t.Setenv("DATABASE_CONNECT_TIMEOUT", "")
 	t.Setenv("REQUEST_TIMEOUT", "")
+	t.Setenv("LOCATION_RATE_LIMIT_MAX", "")
+	t.Setenv("LOCATION_RATE_LIMIT_WINDOW", "")
 }
 
 func TestLoadUsesDevelopmentDefaultsAndAllowsProductionValues(t *testing.T) {
@@ -28,7 +30,9 @@ func TestLoadUsesDevelopmentDefaultsAndAllowsProductionValues(t *testing.T) {
 	}
 	if cfg.GinMode != gin.DebugMode ||
 		cfg.DatabaseConnectTimeout != 5*time.Second ||
-		cfg.RequestTimeout != 15*time.Second {
+		cfg.RequestTimeout != 15*time.Second ||
+		cfg.LocationRateLimitMax != 120 ||
+		cfg.LocationRateLimitWindow != time.Minute {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
 
@@ -36,14 +40,34 @@ func TestLoadUsesDevelopmentDefaultsAndAllowsProductionValues(t *testing.T) {
 	t.Setenv("AUTH_COOKIE_SECURE", "true")
 	t.Setenv("DATABASE_CONNECT_TIMEOUT", "3s")
 	t.Setenv("REQUEST_TIMEOUT", "20s")
+	t.Setenv("LOCATION_RATE_LIMIT_MAX", "25")
+	t.Setenv("LOCATION_RATE_LIMIT_WINDOW", "30s")
 	cfg, err = Load()
 	if err != nil {
 		t.Fatalf("load production settings: %v", err)
 	}
 	if cfg.GinMode != gin.ReleaseMode ||
 		cfg.DatabaseConnectTimeout != 3*time.Second ||
-		cfg.RequestTimeout != 20*time.Second {
+		cfg.RequestTimeout != 20*time.Second ||
+		cfg.LocationRateLimitMax != 25 ||
+		cfg.LocationRateLimitWindow != 30*time.Second {
 		t.Fatalf("unexpected production settings: %+v", cfg)
+	}
+
+}
+
+func TestLoadRejectsInvalidLocationRateLimitConfiguration(t *testing.T) {
+	for key, value := range map[string]string{
+		"LOCATION_RATE_LIMIT_MAX":    "0",
+		"LOCATION_RATE_LIMIT_WINDOW": "0s",
+	} {
+		t.Run(key, func(t *testing.T) {
+			setValidEnvironment(t)
+			t.Setenv(key, value)
+			if _, err := Load(); err == nil {
+				t.Fatalf("expected invalid %s to be rejected", key)
+			}
+		})
 	}
 }
 

@@ -17,6 +17,8 @@ import {
   TextField,
   Typography,
 } from '@mui/material'
+import ChevronLeftOutlined from '@mui/icons-material/ChevronLeftOutlined'
+import ChevronRightOutlined from '@mui/icons-material/ChevronRightOutlined'
 import FilterAltOutlined from '@mui/icons-material/FilterAltOutlined'
 import { api, getErrorMessage } from '../api/client'
 import { EmptyState, ErrorState, LoadingState } from '../components/Feedback'
@@ -24,6 +26,7 @@ import { PageHeader } from '../components/PageHeader'
 import { RecordId } from '../components/RecordId'
 import { StatusLabel } from '../components/StatusLabel'
 import { useApiRecovery } from '../hooks/useApiRecovery'
+import { utcDateBoundary } from '../utils/dateRange'
 import type { Geofence, Vehicle, Violation } from '../types/api'
 
 interface Filters {
@@ -31,15 +34,17 @@ interface Filters {
   geofence_id: string
   start_date: string
   end_date: string
+  page: number
   limit: number
 }
-const initialFilters: Filters = { vehicle_id: '', geofence_id: '', start_date: '', end_date: '', limit: 50 }
+const initialFilters: Filters = { vehicle_id: '', geofence_id: '', start_date: '', end_date: '', page: 1, limit: 50 }
 
 export default function ViolationsPage() {
   const [filters, setFilters] = useState<Filters>(initialFilters)
   const [applied, setApplied] = useState<Filters>(initialFilters)
   const [violations, setViolations] = useState<Violation[]>([])
   const [totalCount, setTotalCount] = useState(0)
+  const [totalPages, setTotalPages] = useState(0)
   const [vehicles, setVehicles] = useState<Vehicle[]>([])
   const [geofences, setGeofences] = useState<Geofence[]>([])
   const [loading, setLoading] = useState(true)
@@ -76,14 +81,16 @@ export default function ViolationsPage() {
       const response = await api.violations({
         vehicle_id: query.vehicle_id || undefined,
         geofence_id: query.geofence_id || undefined,
-        start_date: query.start_date || undefined,
-        end_date: query.end_date || undefined,
+        start_date: utcDateBoundary(query.start_date, 'start'),
+        end_date: utcDateBoundary(query.end_date, 'end'),
+        page: query.page,
         limit: query.limit,
       })
       setError('')
       setStale(false)
       setViolations(response.violations ?? [])
       setTotalCount(response.total_count ?? 0)
+      setTotalPages(response.total_pages ?? 0)
       setApplied(query)
       hasLoaded.current = true
       setHasLoadedData(true)
@@ -124,7 +131,7 @@ export default function ViolationsPage() {
       return
     }
     setValidationError('')
-    void loadViolations(filters)
+    void loadViolations({ ...filters, page: 1 })
   }
   const clear = () => {
     setFilters(initialFilters)
@@ -149,7 +156,7 @@ export default function ViolationsPage() {
           <Box className="card-heading">
             <Box>
               <Typography variant="h3">Filters</Typography>
-              <Typography variant="caption" color="text.secondary">Each filter can be used independently or together.</Typography>
+              <Typography variant="caption" color="text.secondary">Each filter can be used independently or together. Dates use UTC; the selected end date is inclusive.</Typography>
             </Box>
           </Box>
           <Box className="violation-filters">
@@ -209,10 +216,29 @@ export default function ViolationsPage() {
               </Table>
             </Box>
           )}
+          <Box className="pagination-controls">
+            <Button
+              startIcon={<ChevronLeftOutlined />}
+              disabled={loadingFilters || applied.page <= 1}
+              onClick={() => void loadViolations({ ...applied, page: applied.page - 1 })}
+            >
+              Previous
+            </Button>
+            <Typography variant="body2" aria-live="polite">
+              Page {applied.page}{totalPages > 0 ? ` of ${totalPages}` : ''}
+            </Typography>
+            <Button
+              endIcon={<ChevronRightOutlined />}
+              disabled={loadingFilters || !applied.page || applied.page >= totalPages}
+              onClick={() => void loadViolations({ ...applied, page: applied.page + 1 })}
+            >
+              Next
+            </Button>
+          </Box>
         </CardContent>
       </Card>
       <Alert severity="info" variant="outlined">
-        The API returns at most {applied.limit} rows. The total_count value is shown separately from the rows currently displayed.
+        Showing page {applied.page} with up to {applied.limit} rows. The total_count value covers all matching records.
       </Alert>
     </Box>
   )

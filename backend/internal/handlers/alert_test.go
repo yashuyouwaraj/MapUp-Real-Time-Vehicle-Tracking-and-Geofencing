@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/alert"
 	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/models"
 )
 
@@ -23,16 +24,31 @@ type fakeAlertService struct {
 	listErr      error
 	listGeofence string
 	listVehicle  string
+	eventType    string
+	statusErr    error
+	history      models.AlertHistory
 }
 
 func (s fakeAlertService) Configure(context.Context, models.ConfigureAlertRuleInput) (models.AlertRule, error) {
 	return s.rule, s.configErr
 }
 
-func (s *fakeAlertService) List(_ context.Context, geofenceID, vehicleID string) ([]models.ConfiguredAlertRule, error) {
+func (s *fakeAlertService) List(_ context.Context, geofenceID, vehicleID, eventType string) ([]models.ConfiguredAlertRule, error) {
 	s.listGeofence = geofenceID
 	s.listVehicle = vehicleID
+	s.eventType = eventType
 	return s.rules, s.listErr
+}
+
+func (s *fakeAlertService) UpdateStatus(_ context.Context, alertID, status string) (models.AlertRule, error) {
+	return models.AlertRule{ID: alertID, Status: status}, s.statusErr
+}
+
+func (s *fakeAlertService) ListHistory(context.Context, alert.HistoryQuery) (models.AlertHistory, error) {
+	if s.history.Events == nil {
+		s.history.Events = []models.AlertHistoryEvent{}
+	}
+	return s.history, nil
 }
 
 func newAlertTestHandler(service *fakeAlertService) *AlertHandler {
@@ -171,7 +187,7 @@ func TestListConfiguredAlertsReturnsRuleFieldsAndQueryFilters(t *testing.T) {
 	router := gin.New()
 	router.GET("/alerts", newAlertTestHandler(service).List)
 	response := httptest.NewRecorder()
-	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/alerts?geofence_id=geo_test&vehicle_id=veh_test", nil))
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/alerts?geofence_id=geo_test&vehicle_id=veh_test&event_type=entry", nil))
 	if response.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
 	}
@@ -189,8 +205,8 @@ func TestListConfiguredAlertsReturnsRuleFieldsAndQueryFilters(t *testing.T) {
 		*result.Alerts[0].VehicleNumber != vehicleNumber || result.TimeNS == "" {
 		t.Fatalf("unexpected response: %+v", result)
 	}
-	if service.listGeofence != "geo_test" || service.listVehicle != "veh_test" {
-		t.Errorf("query filters = (%q, %q), want (geo_test, veh_test)", service.listGeofence, service.listVehicle)
+	if service.listGeofence != "geo_test" || service.listVehicle != "veh_test" || service.eventType != "entry" {
+		t.Errorf("query filters = (%q, %q, %q), want (geo_test, veh_test, entry)", service.listGeofence, service.listVehicle, service.eventType)
 	}
 }
 
@@ -216,5 +232,66 @@ func TestListConfiguredGlobalRuleReturnsNullVehicleFields(t *testing.T) {
 	if len(result.Alerts) != 1 || string(result.Alerts[0]["vehicle_id"]) != "null" ||
 		string(result.Alerts[0]["vehicle_number"]) != "null" || result.TimeNS == "" {
 		t.Fatalf("unexpected global-rule response: %+v", result)
+	}
+}
+
+func TestUpdateAlertStatusIncludesStandardResponse(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.PATCH("/alerts/:alert_id/status", newAlertTestHandler(&fakeAlertService{}).UpdateStatus)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodPatch, "/alerts/rule_test/status",
+		strings.NewReader(`{"status":"inactive"}`)))
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusOK)
+	}
+	var result map[string]json.RawMessage
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if string(result["alert_id"]) != `"rule_test"` || string(result["status"]) != `"inactive"` || len(result["time_ns"]) == 0 {
+		t.Fatalf("unexpected status response: %s", response.Body.String())
+	}
+}
+
+func TestAlertHistoryResponseHasDetailsAndPagination(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	timestamp := time.Date(2026, 11, 12, 12, 0, 0, 0, time.UTC)
+	service := &fakeAlertService{history: models.AlertHistory{
+		Events: []models.AlertHistoryEvent{{
+			ID: "alert_test", EventType: "entry", Timestamp: timestamp,
+			VehicleID: "veh_test", VehicleNumber: "V-1", DriverName: "Driver",
+			GeofenceID: "geo_test", GeofenceName: "Zone", Category: "delivery_zone",
+			Latitude: 37.5, Longitude: -122.5,
+		}},
+		TotalCount: 6, Page: 2, Limit: 5, TotalPages: 2,
+	}}
+	router := gin.New()
+	router.GET("/alerts/history", newAlertTestHandler(service).History)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet,
+		"/alerts/history?vehicle_id=veh_test&geofence_id=geo_test&event_type=entry&page=2&limit=5", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d: %s", response.Code, http.StatusOK, response.Body.String())
+	}
+	var result struct {
+		Alerts     []map[string]json.RawMessage `json:"alerts"`
+		TotalCount int                          `json:"total_count"`
+		Page       int                          `json:"page"`
+		Limit      int                          `json:"limit"`
+		TotalPages int                          `json:"total_pages"`
+		HasNext    bool                         `json:"has_next"`
+		TimeNS     string                       `json:"time_ns"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(result.Alerts) != 1 || result.TotalCount != 6 || result.Page != 2 ||
+		result.Limit != 5 || result.TotalPages != 2 || result.HasNext || result.TimeNS == "" {
+		t.Fatalf("unexpected alert history response: %+v", result)
+	}
+	if !json.Valid(result.Alerts[0]["vehicle"]) || !json.Valid(result.Alerts[0]["geofence"]) ||
+		!json.Valid(result.Alerts[0]["location"]) {
+		t.Fatalf("nested alert details missing: %+v", result.Alerts[0])
 	}
 }

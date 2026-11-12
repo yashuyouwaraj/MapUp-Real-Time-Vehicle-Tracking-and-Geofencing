@@ -2,11 +2,11 @@ import { useEffect, useRef } from 'react'
 import L from 'leaflet'
 import { MapContainer, Marker, Polygon, Popup, TileLayer, useMap, useMapEvents } from 'react-leaflet'
 import { useTheme } from '@mui/material'
-import type { Coordinate, Geofence, VehicleLocationResponse } from '../types/api'
+import type { Coordinate, Geofence, Vehicle } from '../types/api'
 
 export interface MappedVehicle {
-  vehicle: VehicleLocationResponse
-  location: NonNullable<VehicleLocationResponse['current_location']>
+  vehicle: Vehicle
+  location: NonNullable<Vehicle['current_location']>
 }
 
 const vehicleIcon = new L.DivIcon({
@@ -21,6 +21,12 @@ const selectedVehicleIcon = new L.DivIcon({
   iconSize: [24, 24],
   iconAnchor: [12, 12],
 })
+const locationSelectionIcon = new L.DivIcon({
+  className: 'location-selection-marker',
+  html: '<span class="location-selection-marker-dot"></span>',
+  iconSize: [24, 24],
+  iconAnchor: [12, 12],
+})
 
 export function MapView({
   geofences = [],
@@ -28,6 +34,7 @@ export function MapView({
   selectedVehicleID,
   onVehicleSelect,
   onMapClick,
+  selectionMarker,
   drawPoints,
   center,
   height = 520,
@@ -37,6 +44,7 @@ export function MapView({
   selectedVehicleID?: string
   onVehicleSelect?: (vehicle: MappedVehicle) => void
   onMapClick?: (coordinate: Coordinate) => void
+  selectionMarker?: Coordinate | null
   drawPoints?: Coordinate[]
   center?: [number, number]
   height?: number
@@ -78,9 +86,9 @@ export function MapView({
         })}
         {vehicles.map((mapped) => (
           <Marker
-            key={mapped.vehicle.vehicle_id}
+            key={mapped.vehicle.id}
             position={[mapped.location.latitude, mapped.location.longitude]}
-            icon={selectedVehicleID === mapped.vehicle.vehicle_id ? selectedVehicleIcon : vehicleIcon}
+            icon={selectedVehicleID === mapped.vehicle.id ? selectedVehicleIcon : vehicleIcon}
             eventHandlers={{ click: () => onVehicleSelect?.(mapped) }}
           >
             <Popup>
@@ -90,6 +98,9 @@ export function MapView({
             </Popup>
           </Marker>
         ))}
+        {selectionMarker && isValidCoordinate(selectionMarker) && (
+          <Marker position={selectionMarker} icon={locationSelectionIcon} />
+        )}
         {safeDrawPoints && safeDrawPoints.length > 0 && (
           <>
             {safeDrawPoints.map((point, index) => (

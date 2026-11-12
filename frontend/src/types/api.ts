@@ -42,6 +42,8 @@ export interface Vehicle {
   phone: string
   status: string
   created_at: string
+  current_location: VehicleLocation | null
+  current_geofences: CurrentGeofence[]
 }
 
 export interface VehicleListResponse extends TimedResponse {
@@ -128,6 +130,41 @@ export interface AlertRulesResponse extends TimedResponse {
   alerts: AlertRule[]
 }
 
+export interface AlertHistoryEvent {
+  event_id: string
+  event_type: 'entry' | 'exit'
+  timestamp: string
+  vehicle: {
+    vehicle_id: string
+    vehicle_number: string
+    driver_name: string
+  }
+  geofence: {
+    geofence_id: string
+    geofence_name: string
+    category: string
+  }
+  location: {
+    latitude: number
+    longitude: number
+  }
+}
+
+export interface AlertHistoryResponse extends TimedResponse {
+  alerts: AlertHistoryEvent[]
+  total_count: number
+  page: number
+  limit: number
+  total_pages: number
+  has_previous: boolean
+  has_next: boolean
+}
+
+export interface UpdateAlertStatusResponse extends TimedResponse {
+  alert_id: string
+  status: 'active' | 'inactive'
+}
+
 export interface LiveAlert {
   event_id: string
   event_type: 'entry' | 'exit'
@@ -163,4 +200,9 @@ export interface Violation {
 export interface ViolationHistoryResponse extends TimedResponse {
   violations: Violation[]
   total_count: number
+  page: number
+  limit: number
+  total_pages: number
+  has_previous: boolean
+  has_next: boolean
 }

@@ -82,6 +82,36 @@ func TestHistoryQueryAcceptsExplicitLimitMaximum(t *testing.T) {
 	}
 }
 
+func TestHistoryQueryPaginationDefaultsAndOffsets(t *testing.T) {
+	repository := &fakeRepository{}
+	service := NewService(repository)
+	for _, test := range []struct {
+		page       string
+		pageSet    bool
+		limit      string
+		limitSet   bool
+		wantPage   int
+		wantLimit  int
+		wantOffset int64
+	}{
+		{wantPage: 1, wantLimit: 50, wantOffset: 0},
+		{page: "3", pageSet: true, limit: "10", limitSet: true, wantPage: 3, wantLimit: 10, wantOffset: 20},
+	} {
+		history, err := service.ListHistory(context.Background(), HistoryQuery{
+			Page: test.page, PageSet: test.pageSet, Limit: test.limit, LimitSet: test.limitSet,
+		})
+		if err != nil {
+			t.Fatalf("ListHistory() error = %v", err)
+		}
+		if repository.filter.Page != test.wantPage || repository.filter.Limit != test.wantLimit ||
+			repository.filter.Offset != test.wantOffset || history.Page != test.wantPage ||
+			history.Limit != test.wantLimit {
+			t.Errorf("filter/result = %+v/%+v, want page=%d limit=%d offset=%d",
+				repository.filter, history, test.wantPage, test.wantLimit, test.wantOffset)
+		}
+	}
+}
+
 func mustAtoi(t *testing.T, value string) int {
 	t.Helper()
 	var result int

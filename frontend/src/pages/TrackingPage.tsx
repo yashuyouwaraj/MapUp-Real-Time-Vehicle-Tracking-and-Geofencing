@@ -22,12 +22,11 @@ import { MapView, type MappedVehicle } from '../components/MapView'
 import { EmptyState, ErrorState, LoadingState } from '../components/Feedback'
 import { PageHeader } from '../components/PageHeader'
 import { useApiRecovery } from '../hooks/useApiRecovery'
-import type { Geofence, Vehicle, VehicleLocationResponse } from '../types/api'
+import type { Coordinate, Geofence, Vehicle } from '../types/api'
 
 export default function TrackingPage() {
   const [vehicles, setVehicles] = useState<Vehicle[]>([])
   const [geofences, setGeofences] = useState<Geofence[]>([])
-  const [locations, setLocations] = useState<VehicleLocationResponse[]>([])
   const [selectedID, setSelectedID] = useState('')
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(true)
@@ -40,45 +39,25 @@ export default function TrackingPage() {
   const [locationVehicleID, setLocationVehicleID] = useState('')
   const [latitude, setLatitude] = useState('')
   const [longitude, setLongitude] = useState('')
+  const [selectionCoordinate, setSelectionCoordinate] = useState<Coordinate | null>(null)
   const [locationTimestamp, setLocationTimestamp] = useState(() => toLocalDateTimeValue(new Date().toISOString()))
   const [locationError, setLocationError] = useState('')
   const [locationSuccess, setLocationSuccess] = useState('')
   const [locationSaving, setLocationSaving] = useState(false)
-  const refreshInFlight = useRef(false)
   const hasLoaded = useRef(false)
 
-  const refreshLocations = useCallback(async (vehicleList: Vehicle[]) => {
-    if (refreshInFlight.current) return
-    if (vehicleList.length === 0) {
-      setLocations([])
-      setLastRefresh(new Date())
-      setError('')
-      setStale(false)
-      return
-    }
-    refreshInFlight.current = true
+  const refreshFleet = useCallback(async () => {
     setRefreshing(true)
     try {
-      const results = await Promise.allSettled(vehicleList.map((vehicle) => api.vehicleLocation(vehicle.id)))
-      setLocations((current) => {
-        const validIDs = new Set(vehicleList.map((vehicle) => vehicle.id))
-        const next = Object.fromEntries(Object.entries(current).filter(([id]) => validIDs.has(id)))
-        for (const result of results) {
-          if (result.status === 'fulfilled') next[result.value.vehicle_id] = result.value
-        }
-        return Object.values(next)
-      })
-      const failed = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
-      if (failed) {
-        setError(getErrorMessage(failed.reason))
-        setStale(hasLoaded.current)
-      } else {
-        setError('')
-        setStale(false)
-      }
+      const response = await api.vehicles()
+      setVehicles(response.vehicles ?? [])
+      setError('')
+      setStale(false)
       setLastRefresh(new Date())
+    } catch (reason) {
+      setError(getErrorMessage(reason))
+      setStale(hasLoaded.current)
     } finally {
-      refreshInFlight.current = false
       setRefreshing(false)
     }
   }, [])
@@ -93,14 +72,14 @@ export default function TrackingPage() {
       setHasLoadedData(true)
       setError('')
       if (list.length > 0) setSelectedID((current) => current && list.some((item) => item.id === current) ? current : list[0].id)
-      await refreshLocations(list)
+      setLastRefresh(new Date())
     } catch (reason) {
       setError(getErrorMessage(reason))
       setStale(hasLoaded.current)
     } finally {
       setLoading(false)
     }
-  }, [refreshLocations])
+  }, [])
 
   useEffect(() => { void loadBase() }, [loadBase])
   const apiOffline = useApiRecovery(loadBase)
@@ -113,26 +92,34 @@ export default function TrackingPage() {
   const dataIsStale = stale || (apiOffline && hasLoadedData)
   useEffect(() => {
     if (!vehicles.length) return undefined
-    const timer = window.setInterval(() => { void refreshLocations(vehicles) }, 15_000)
+    const timer = window.setInterval(() => { void refreshFleet() }, 15_000)
     return () => window.clearInterval(timer)
-  }, [vehicles, refreshLocations])
+  }, [vehicles.length, refreshFleet])
 
-  const mappedVehicles = useMemo<MappedVehicle[]>(() => locations.flatMap((location) =>
-    location.current_location ? [{ vehicle: location, location: location.current_location }] : [],
-  ), [locations])
+  const mappedVehicles = useMemo<MappedVehicle[]>(() => vehicles.flatMap((vehicle) =>
+    vehicle.current_location ? [{ vehicle, location: vehicle.current_location }] : [],
+  ), [vehicles])
   const filteredVehicles = useMemo(() => vehicles.filter((vehicle) =>
     vehicle.vehicle_number.toLowerCase().includes(search.toLowerCase()) ||
     vehicle.driver_name.toLowerCase().includes(search.toLowerCase()),
   ), [vehicles, search])
-  const selected = locations.find((item) => item.vehicle_id === selectedID)
+  const selected = vehicles.find((item) => item.id === selectedID)
 
   const openLocationDialog = () => {
     setLocationVehicleID(selectedID || vehicles[0]?.id || '')
     setLatitude('')
     setLongitude('')
+    setSelectionCoordinate(null)
     setLocationTimestamp(toLocalDateTimeValue(new Date().toISOString()))
     setLocationError('')
     setLocationDialogOpen(true)
+  }
+
+  const selectLocation = (coordinate: Coordinate) => {
+    setLatitude(coordinate[0].toFixed(6))
+    setLongitude(coordinate[1].toFixed(6))
+    setSelectionCoordinate(coordinate)
+    setLocationError('')
   }
 
   const submitLocation = async () => {
@@ -167,7 +154,7 @@ export default function TrackingPage() {
       setSelectedID(locationVehicleID)
       setLocationSuccess('Vehicle location updated.')
       setLocationDialogOpen(false)
-      await refreshLocations(vehicles)
+      await refreshFleet()
     } catch (reason) {
       setLocationError(getErrorMessage(reason))
     } finally {
@@ -199,7 +186,7 @@ export default function TrackingPage() {
               geofences={geofences}
               vehicles={mappedVehicles}
               selectedVehicleID={selectedID}
-              onVehicleSelect={(item) => setSelectedID(item.vehicle.vehicle_id)}
+              onVehicleSelect={(item) => setSelectedID(item.vehicle.id)}
               height={590}
             />
             {mappedVehicles.length === 0 && geofences.length === 0 && (
@@ -234,7 +221,7 @@ export default function TrackingPage() {
                   description={vehicles.length ? 'Try a different search term.' : 'Register a vehicle to see its latest position here.'}
                 />
               ) : filteredVehicles.map((vehicle) => {
-                const position = locations.find((item) => item.vehicle_id === vehicle.id)
+                const position = vehicle.current_location
                 return (
                   <button
                     type="button"
@@ -248,8 +235,8 @@ export default function TrackingPage() {
                     </Box>
                     <Typography variant="caption" color="text.secondary">{vehicle.driver_name || 'Driver not provided'}</Typography>
                     <Typography variant="caption" className="position-detail">
-                      {position?.current_location
-                        ? `${position.current_location.latitude.toFixed(5)}, ${position.current_location.longitude.toFixed(5)}`
+                      {position
+                        ? `${position.latitude.toFixed(5)}, ${position.longitude.toFixed(5)}`
                         : 'No location received'}
                     </Typography>
                   </button>
@@ -335,6 +322,15 @@ export default function TrackingPage() {
             <Typography variant="caption" color="text.secondary">
               Coordinates are latitude then longitude. A membership transition may create violations and matching alerts.
             </Typography>
+            <Typography variant="subtitle2">Choose a point on the map or enter coordinates above</Typography>
+            <MapView
+              geofences={geofences}
+              vehicles={mappedVehicles}
+              selectedVehicleID={selectedID}
+              onMapClick={selectLocation}
+              selectionMarker={selectionCoordinate}
+              height={260}
+            />
             {locationError && <Alert severity="error">{locationError}</Alert>}
           </Stack>
         </DialogContent>

@@ -51,7 +51,8 @@ func (r *ViolationRepository) ListHistory(ctx context.Context, filter models.Vio
 	`+matching+`
 		ORDER BY violation."timestamp" DESC, violation.id DESC
 		LIMIT $5
-	`, filter.VehicleID, filter.GeofenceID, filter.StartDate, filter.EndDate, filter.Limit)
+		OFFSET $6
+	`, filter.VehicleID, filter.GeofenceID, filter.StartDate, filter.EndDate, filter.Limit, filter.Offset)
 	if err != nil {
 		return models.ViolationHistory{}, fmt.Errorf("query violation history: %w", err)
 	}

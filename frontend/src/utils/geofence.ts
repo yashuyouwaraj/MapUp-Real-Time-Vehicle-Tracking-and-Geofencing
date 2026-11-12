@@ -1,4 +1,13 @@
-import type { Coordinate } from '../types/api'
+import type { Coordinate, Geofence } from '../types/api'
+
+export type GeofenceCategoryFilter = Geofence['category'] | 'all'
+
+export function filterGeofencesByCategory<T extends Pick<Geofence, 'category'>>(
+  geofences: T[],
+  category: GeofenceCategoryFilter,
+): T[] {
+  return category === 'all' ? geofences : geofences.filter((geofence) => geofence.category === category)
+}
 
 export function validatePolygon(points: Coordinate[]): string | null {
   if (points.length < 4) return 'Add at least four coordinate pairs, including the closing point.'

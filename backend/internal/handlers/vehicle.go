@@ -45,13 +45,15 @@ type listVehiclesResponse struct {
 }
 
 type vehicleListItem struct {
-	ID            string    `json:"id"`
-	VehicleNumber string    `json:"vehicle_number"`
-	DriverName    string    `json:"driver_name"`
-	VehicleType   string    `json:"vehicle_type"`
-	Phone         string    `json:"phone"`
-	Status        string    `json:"status"`
-	CreatedAt     time.Time `json:"created_at"`
+	ID               string                   `json:"id"`
+	VehicleNumber    string                   `json:"vehicle_number"`
+	DriverName       string                   `json:"driver_name"`
+	VehicleType      string                   `json:"vehicle_type"`
+	Phone            string                   `json:"phone"`
+	Status           string                   `json:"status"`
+	CreatedAt        time.Time                `json:"created_at"`
+	CurrentLocation  *models.VehicleLocation  `json:"current_location"`
+	CurrentGeofences []models.CurrentGeofence `json:"current_geofences"`
 }
 
 func (h *VehicleHandler) Create(c *gin.Context) {
@@ -106,14 +108,20 @@ func (h *VehicleHandler) List(c *gin.Context) {
 
 	items := make([]vehicleListItem, 0, len(vehicles))
 	for _, item := range vehicles {
+		currentGeofences := item.CurrentGeofences
+		if currentGeofences == nil {
+			currentGeofences = make([]models.CurrentGeofence, 0)
+		}
 		items = append(items, vehicleListItem{
-			ID:            item.ID,
-			VehicleNumber: item.VehicleNumber,
-			DriverName:    item.DriverName,
-			VehicleType:   item.VehicleType,
-			Phone:         item.Phone,
-			Status:        item.Status,
-			CreatedAt:     item.CreatedAt,
+			ID:               item.ID,
+			VehicleNumber:    item.VehicleNumber,
+			DriverName:       item.DriverName,
+			VehicleType:      item.VehicleType,
+			Phone:            item.Phone,
+			Status:           item.Status,
+			CreatedAt:        item.CreatedAt,
+			CurrentLocation:  item.CurrentLocation,
+			CurrentGeofences: currentGeofences,
 		})
 	}
 

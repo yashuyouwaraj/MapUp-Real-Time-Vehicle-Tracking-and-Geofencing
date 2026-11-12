@@ -197,7 +197,7 @@ a { color: inherit; }
 .geofence-registry-table th:nth-child(5) { width: 14%; }
 .geofence-registry-table th:nth-child(6) { width: 9%; }
 .geofence-registry-table td:nth-child(2), .geofence-registry-table td:nth-child(4), .geofence-registry-table td:nth-child(5) { white-space: nowrap; }
-.alert-rules-table { min-width: 820px !important; table-layout: fixed; }
+.alert-rules-table { min-width: 980px !important; table-layout: fixed; }
 .alert-rules-table th:nth-child(1) { width: 17%; }
 .alert-rules-table th:nth-child(2) { width: 24%; }
 .alert-rules-table th:nth-child(3) { width: 19%; }
@@ -205,6 +205,9 @@ a { color: inherit; }
 .alert-rules-table th:nth-child(5) { width: 12%; }
 .alert-rules-table th:nth-child(6) { width: 16%; }
 .alert-rules-table td:nth-child(4), .alert-rules-table td:nth-child(5), .alert-rules-table td:nth-child(6) { white-space: nowrap; }
+.alert-filter-grid, .alert-history-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: center; margin-bottom: 16px; }
+.alert-history-filters { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.alert-history-table { min-width: 980px !important; }
 .violation-table { min-width: 1050px !important; table-layout: fixed; }
 .violation-table th:nth-child(1) { width: 9%; }
 .violation-table th:nth-child(2) { width: 17%; }
@@ -320,11 +323,12 @@ a { color: inherit; }
   .vehicle-scroll-list { max-height: 230px; }
   .tracking-map .map-frame { height: 480px !important; }
   .violation-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .alert-history-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .header-toolbar { padding-inline: 18px !important; }
 }
 
 @media (max-width: 600px) {
-  body { min-width: 320px; }
+  body { min-width: 300px; }
   .header-toolbar { min-height: 58px !important; padding: 0 10px !important; gap: 5px; }
   .header-title { min-width: 0; }
   .header-title .MuiTypography-h2 { font-size: 14px; }
@@ -361,6 +365,7 @@ a { color: inherit; }
   .coordinate-editor .MuiStack-root { flex-wrap: wrap; }
   .coordinate-editor .MuiTextField-root { min-width: calc(50% - 25px); }
   .violation-filters { grid-template-columns: 1fr 1fr; }
+  .alert-filter-grid, .alert-history-filters { grid-template-columns: 1fr 1fr; }
   .filter-actions { grid-column: 1 / -1; }
   .filter-actions .MuiButton-root { flex: 1; }
   .count-badge { justify-items: start; }

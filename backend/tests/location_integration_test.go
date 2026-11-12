@@ -383,7 +383,7 @@ func TestAlertRulesMatchTransitionsAndVehicleScope(t *testing.T) {
 	}); !errors.Is(err, models.ErrAlertRuleDuplicate) {
 		t.Fatalf("duplicate global rule error = %v, want ErrAlertRuleDuplicate", err)
 	}
-	configuredRules, err := alertRepository.ListRules(ctx, fixture.geofenceID, "")
+	configuredRules, err := alertRepository.ListRules(ctx, fixture.geofenceID, "", "")
 	if err != nil {
 		t.Fatalf("list configured rules before transitions: %v", err)
 	}
@@ -403,14 +403,14 @@ func TestAlertRulesMatchTransitionsAndVehicleScope(t *testing.T) {
 	if !foundGlobal || !foundSpecific {
 		t.Fatalf("configured global/specific rule fields missing: %+v", configuredRules)
 	}
-	filteredByVehicle, err := alertRepository.ListRules(ctx, "", fixture.vehicleID)
+	filteredByVehicle, err := alertRepository.ListRules(ctx, "", fixture.vehicleID, "")
 	if err != nil {
 		t.Fatalf("filter configured rules by vehicle: %v", err)
 	}
 	if len(filteredByVehicle) != 1 || filteredByVehicle[0].ID != rules["first-vehicle"] {
 		t.Fatalf("vehicle-filtered rules = %+v, want only vehicle-specific rule", filteredByVehicle)
 	}
-	emptyRules, err := alertRepository.ListRules(ctx, "geo_missing_test", "")
+	emptyRules, err := alertRepository.ListRules(ctx, "geo_missing_test", "", "")
 	if err != nil {
 		t.Fatalf("list missing-geofence rules: %v", err)
 	}
@@ -487,7 +487,7 @@ func TestAlertRulesMatchTransitionsAndVehicleScope(t *testing.T) {
 		}
 	}
 
-	configuredAfterTransitions, err := alertRepository.ListRules(ctx, fixture.geofenceID, "")
+	configuredAfterTransitions, err := alertRepository.ListRules(ctx, fixture.geofenceID, "", "")
 	if err != nil {
 		t.Fatalf("list configured rules after transitions: %v", err)
 	}
@@ -663,6 +663,18 @@ func TestRuntimeRoleHasOnlyRequiredPrivileges(t *testing.T) {
 			ownsDatabase, ownsSchema, ownedApplicationTables)
 	}
 
+	var hasAlertStatusUpdate, hasAlertEventTypeUpdate bool
+	if err := fixture.pool.QueryRow(ctx, `
+		SELECT has_column_privilege(current_user, 'public.alert_rules', 'status', 'UPDATE'),
+		       has_column_privilege(current_user, 'public.alert_rules', 'event_type', 'UPDATE')
+	`).Scan(&hasAlertStatusUpdate, &hasAlertEventTypeUpdate); err != nil {
+		t.Fatalf("check alert-rule column privileges: %v", err)
+	}
+	if !hasAlertStatusUpdate || hasAlertEventTypeUpdate {
+		t.Fatalf("alert-rule update privileges status/event_type = %t/%t, want true/false",
+			hasAlertStatusUpdate, hasAlertEventTypeUpdate)
+	}
+
 	roleNameForTest := fmt.Sprintf("mapup_app_privcheck_%d", time.Now().UnixNano())
 	databaseNameForTest := fmt.Sprintf("mapup_app_privcheck_%d", time.Now().UnixNano())
 	assertRuntimePermissionDenied(t, fixture, `
@@ -671,6 +683,7 @@ func TestRuntimeRoleHasOnlyRequiredPrivileges(t *testing.T) {
 	assertRuntimePermissionDenied(t, fixture, `DELETE FROM vehicles WHERE id = $1`, fixture.vehicleID)
 	assertRuntimePermissionDenied(t, fixture, `TRUNCATE TABLE vehicles`)
 	assertRuntimePermissionDenied(t, fixture, `UPDATE vehicles SET vehicle_number = vehicle_number WHERE id = $1`, fixture.vehicleID)
+	assertRuntimePermissionDenied(t, fixture, `UPDATE alert_rules SET event_type = event_type WHERE id = $1`, "rule_missing")
 	assertRuntimePermissionDenied(t, fixture, `CREATE ROLE `+roleNameForTest+` LOGIN`)
 
 	if _, err := fixture.pool.Exec(ctx, `CREATE DATABASE `+databaseNameForTest); err == nil {

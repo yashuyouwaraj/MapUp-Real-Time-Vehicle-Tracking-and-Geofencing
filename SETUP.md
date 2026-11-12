@@ -61,6 +61,7 @@ GRANT SELECT, INSERT ON TABLE
     public.alert_rules,
     public.violations
 TO mapup_app;
+GRANT UPDATE (status) ON TABLE public.alert_rules TO mapup_app;
 GRANT SELECT, INSERT, UPDATE ON TABLE
     public.vehicle_geofence_states,
     public.alerts
@@ -98,6 +99,8 @@ The backend requires these environment variables at startup:
 | `SERVER_PORT` | Go API listen port; defaults to `8080` |
 | `DATABASE_CONNECT_TIMEOUT` | Database connection timeout; defaults to `5s` |
 | `REQUEST_TIMEOUT` | REST handler timeout; defaults to `15s` |
+| `LOCATION_RATE_LIMIT_MAX` | Maximum location updates per window; defaults to `120` |
+| `LOCATION_RATE_LIMIT_WINDOW` | Per-process location update window; defaults to `1m` |
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Existing Compose database initialization/admin settings |
 | `FRONTEND_PORT` | Loopback port for the Compose frontend; defaults to `8081` |
 
@@ -225,6 +228,30 @@ PowerShell memory and is discarded when the session ends. The browser client
 logs in through the same-origin proxy and the browser automatically
 authenticates the WebSocket handshake and reconnections with the cookie.
 
+For authenticated `curl.exe` checks in PowerShell, pass login JSON over stdin
+and keep the session cookie in a temporary file rather than printing it:
+
+```powershell
+$cookieFile = Join-Path $env:TEMP 'mapup-smoke-cookies.txt'
+$loginJson = @{ username = $env:AUTH_USERNAME; password = $env:AUTH_PASSWORD } |
+    ConvertTo-Json -Compress
+$loginJson | curl.exe --silent --show-error --cookie-jar $cookieFile `
+    --header 'Content-Type: application/json' --data-binary '@-' `
+    'http://127.0.0.1:8081/api/auth/login'
+
+curl.exe --silent --show-error --cookie $cookieFile 'http://127.0.0.1:8081/api/geofences'
+curl.exe --silent --show-error --cookie $cookieFile 'http://127.0.0.1:8081/api/vehicles'
+curl.exe --silent --show-error --cookie $cookieFile 'http://127.0.0.1:8081/api/alerts'
+curl.exe --silent --show-error --cookie $cookieFile `
+    'http://127.0.0.1:8081/api/alerts/history?page=1&limit=50'
+curl.exe --silent --show-error --cookie $cookieFile `
+    'http://127.0.0.1:8081/api/violations/history?page=1&limit=50'
+Remove-Item -LiteralPath $cookieFile
+```
+
+Do not commit the cookie file or place credentials in URLs. Mutating API
+examples and request/response shapes are in the [README API section](./README.md#-api-endpoints).
+
 The repeatable demo is additive and intentionally creates two transition
 records on each full run:
 
@@ -255,9 +282,12 @@ and authenticates its REST and WebSocket clients. Each full run adds two
 transition records; never run it against production data.
 
 PostGIS integration tests create and clean up fixture rows. `TEST_DATABASE_URL`
-must point to a dedicated disposable PostGIS database/container, never the
-normal development database. The test fixtures drop their own uniquely named
-temporary database when the test completes.
+must connect as the restricted `mapup_app` role to a dedicated disposable
+PostGIS database/container; `TEST_DATABASE_ADMIN_URL` must be an administrative
+connection to that same disposable database for fixture cleanup and intentional
+DDL-failure tests. Apply migration `003_alert_rule_status_permission.sql` after
+the role exists. Never point either variable at the normal development database.
+Do not delete or recreate the persistent development volume.
 
 ## API routes
 
@@ -267,6 +297,8 @@ temporary database when the test completes.
 - `POST /vehicles/location`
 - `GET /vehicles/location/{vehicle_id}`
 - `POST /alerts/configure`, `GET /alerts` (configured rules)
+- `GET /alerts/history` (persisted generated alerts, filters and pagination)
+- `PATCH /alerts/{alert_id}/status` (activate or deactivate a configured rule)
 - `GET /violations/history`
 - WebSocket `/ws/alerts`
 
@@ -309,8 +341,10 @@ video link to the README only after recording and uploading it.
   async alert dispatch, and how the WebSocket hub isolates slow clients.
 - Discuss the one-user assessment auth model, HMAC-signed HttpOnly cookie,
   SameSite behavior, TLS termination, and why cookies are kept out of URLs.
-- Be candid about limits: no individual accounts/roles, no public deployment,
-  and scope for pagination, multi-instance pub/sub, rate limiting, and metrics.
+- Be candid about limits: no individual accounts/roles or public deployment;
+  geofence, vehicle, and configured-rule lists are not paginated; the
+  per-process rate limiter and WebSocket hub are single-instance; metrics and
+  distributed pub/sub remain future work.
 
 ## Submission checklist
 

@@ -37,7 +37,9 @@ func IsConflictError(err error) bool {
 
 type Repository interface {
 	CreateRule(ctx context.Context, input models.ConfigureAlertRuleInput) (models.AlertRule, error)
-	ListRules(ctx context.Context, geofenceID, vehicleID string) ([]models.ConfiguredAlertRule, error)
+	ListRules(ctx context.Context, geofenceID, vehicleID, eventType string) ([]models.ConfiguredAlertRule, error)
+	UpdateRuleStatus(ctx context.Context, alertID, status string) (models.AlertRule, error)
+	ListHistory(ctx context.Context, filter models.AlertHistoryFilter) (models.AlertHistory, error)
 }
 
 type Service struct {
@@ -71,10 +73,37 @@ func (s *Service) Configure(ctx context.Context, input models.ConfigureAlertRule
 	return rule, nil
 }
 
-func (s *Service) List(ctx context.Context, geofenceID, vehicleID string) ([]models.ConfiguredAlertRule, error) {
-	rules, err := s.repository.ListRules(ctx, geofenceID, vehicleID)
+func (s *Service) List(ctx context.Context, geofenceID, vehicleID, eventType string) ([]models.ConfiguredAlertRule, error) {
+	if geofenceID != "" {
+		if err := validateFilterID(geofenceID, "geofence_id"); err != nil {
+			return nil, err
+		}
+	}
+	if vehicleID != "" {
+		if err := validateFilterID(vehicleID, "vehicle_id"); err != nil {
+			return nil, err
+		}
+	}
+	if eventType != "" && eventType != "entry" && eventType != "exit" && eventType != "both" {
+		return nil, &ValidationError{Message: "event_type must be entry, exit, or both"}
+	}
+	rules, err := s.repository.ListRules(ctx, geofenceID, vehicleID, eventType)
 	if err != nil {
 		return nil, fmt.Errorf("list alert rules: %w", err)
 	}
 	return rules, nil
+}
+
+func (s *Service) UpdateStatus(ctx context.Context, alertID, status string) (models.AlertRule, error) {
+	if strings.TrimSpace(alertID) == "" || strings.TrimSpace(alertID) != alertID {
+		return models.AlertRule{}, &ValidationError{Message: "alert_id must be a non-empty ID"}
+	}
+	if status != "active" && status != "inactive" {
+		return models.AlertRule{}, &ValidationError{Message: "status must be active or inactive"}
+	}
+	rule, err := s.repository.UpdateRuleStatus(ctx, alertID, status)
+	if err != nil {
+		return models.AlertRule{}, fmt.Errorf("update alert rule status: %w", err)
+	}
+	return rule, nil
 }

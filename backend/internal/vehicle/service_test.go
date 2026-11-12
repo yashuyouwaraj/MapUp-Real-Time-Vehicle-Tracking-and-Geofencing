@@ -3,6 +3,7 @@ package vehicle
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/models"
@@ -69,7 +70,7 @@ func TestCreateSuccess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create() error = %v", err)
 	}
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Create() = %+v, want %+v", got, want)
 	}
 }
