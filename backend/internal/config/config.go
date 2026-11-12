@@ -26,10 +26,20 @@ type Config struct {
 
 func Load() (Config, error) {
 	var err error
+	renderPort := os.Getenv("PORT")
+	serverPort := renderPort
+	if serverPort == "" {
+		serverPort = envOrDefault("SERVER_PORT", "8080")
+	}
+	serverHost := os.Getenv("SERVER_HOST")
+	if serverHost == "" && renderPort != "" {
+		serverHost = "0.0.0.0"
+	}
+
 	cfg := Config{
 		DatabaseURL:    os.Getenv("DATABASE_URL"),
-		ServerHost:     os.Getenv("SERVER_HOST"),
-		ServerPort:     envOrDefault("SERVER_PORT", "8080"),
+		ServerHost:     serverHost,
+		ServerPort:     serverPort,
 		GinMode:        envOrDefault("GIN_MODE", gin.DebugMode),
 		AuthUsername:   os.Getenv("AUTH_USERNAME"),
 		AuthPassword:   os.Getenv("AUTH_PASSWORD"),
@@ -69,7 +79,7 @@ func Load() (Config, error) {
 
 	port, err := strconv.Atoi(cfg.ServerPort)
 	if err != nil || port < 1 || port > 65535 {
-		return Config{}, fmt.Errorf("SERVER_PORT must be a valid TCP port")
+		return Config{}, fmt.Errorf("PORT or SERVER_PORT must be a valid TCP port")
 	}
 
 	switch cfg.GinMode {

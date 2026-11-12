@@ -121,7 +121,8 @@ Compose and the backend use these environment variables:
 | `AUTH_SECRET` | Random session-signing secret, at least 32 bytes |
 | `AUTH_COOKIE_SECURE` | `false` for local HTTP; `true` behind HTTPS |
 | `GIN_MODE` | `debug` locally; `release` in the Compose application container |
-| `SERVER_PORT` | Go API listen port; defaults to `8080` |
+| `PORT` | Platform-assigned Go API listen port; takes precedence when set |
+| `SERVER_PORT` | Local/Docker Compose fallback listen port; defaults to `8080` |
 | `DATABASE_CONNECT_TIMEOUT` | Database connection timeout; defaults to `5s` |
 | `REQUEST_TIMEOUT` | REST handler timeout; defaults to `15s` |
 | `LOCATION_RATE_LIMIT_MAX` | Maximum location updates per window; defaults to `120` |

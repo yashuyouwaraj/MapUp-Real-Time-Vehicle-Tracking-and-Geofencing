@@ -10,6 +10,7 @@ import (
 func setValidEnvironment(t *testing.T) {
 	t.Helper()
 	t.Setenv("DATABASE_URL", "postgres://user:pass@localhost/geofencing?sslmode=verify-full")
+	t.Setenv("PORT", "")
 	t.Setenv("SERVER_HOST", "")
 	t.Setenv("SERVER_PORT", "")
 	t.Setenv("GIN_MODE", "")
@@ -31,6 +32,7 @@ func TestLoadUsesDevelopmentDefaultsAndAllowsProductionValues(t *testing.T) {
 	}
 	if cfg.GinMode != gin.DebugMode ||
 		cfg.ServerHost != "" ||
+		cfg.ServerPort != "8080" ||
 		cfg.DatabaseConnectTimeout != 5*time.Second ||
 		cfg.RequestTimeout != 15*time.Second ||
 		cfg.LocationRateLimitMax != 120 ||
@@ -57,7 +59,90 @@ func TestLoadUsesDevelopmentDefaultsAndAllowsProductionValues(t *testing.T) {
 		cfg.LocationRateLimitWindow != 30*time.Second {
 		t.Fatalf("unexpected production settings: %+v", cfg)
 	}
+}
 
+func TestLoadServerPortPrecedenceAndHostDefaults(t *testing.T) {
+	tests := []struct {
+		name       string
+		port       string
+		serverPort string
+		serverHost string
+		wantPort   string
+		wantHost   string
+	}{
+		{
+			name:     "default port",
+			wantPort: "8080",
+		},
+		{
+			name:       "server port fallback",
+			serverPort: "9000",
+			wantPort:   "9000",
+		},
+		{
+			name:       "platform port and all-interface host",
+			port:       "10000",
+			serverPort: "9000",
+			wantPort:   "10000",
+			wantHost:   "0.0.0.0",
+		},
+		{
+			name:       "explicit host is preserved",
+			port:       "10000",
+			serverHost: "127.0.0.1",
+			wantPort:   "10000",
+			wantHost:   "127.0.0.1",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			setValidEnvironment(t)
+			t.Setenv("PORT", test.port)
+			t.Setenv("SERVER_PORT", test.serverPort)
+			t.Setenv("SERVER_HOST", test.serverHost)
+
+			cfg, err := Load()
+			if err != nil {
+				t.Fatalf("load configuration: %v", err)
+			}
+			if cfg.ServerPort != test.wantPort || cfg.ServerHost != test.wantHost {
+				t.Fatalf(
+					"server address configuration = host %q, port %q; want host %q, port %q",
+					cfg.ServerHost,
+					cfg.ServerPort,
+					test.wantHost,
+					test.wantPort,
+				)
+			}
+		})
+	}
+}
+
+func TestLoadRejectsInvalidServerPorts(t *testing.T) {
+	tests := []struct {
+		name       string
+		port       string
+		serverPort string
+	}{
+		{name: "invalid PORT wins", port: "invalid", serverPort: "9000"},
+		{name: "zero PORT", port: "0"},
+		{name: "out-of-range PORT", port: "65536"},
+		{name: "invalid SERVER_PORT fallback", serverPort: "invalid"},
+		{name: "zero SERVER_PORT fallback", serverPort: "0"},
+		{name: "out-of-range SERVER_PORT fallback", serverPort: "65536"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			setValidEnvironment(t)
+			t.Setenv("PORT", test.port)
+			t.Setenv("SERVER_PORT", test.serverPort)
+			if _, err := Load(); err == nil {
+				t.Fatal("expected invalid server port to be rejected")
+			}
+		})
+	}
 }
 
 func TestLoadRejectsInvalidLocationRateLimitConfiguration(t *testing.T) {
