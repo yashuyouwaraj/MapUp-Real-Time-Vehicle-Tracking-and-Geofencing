@@ -16,11 +16,28 @@ services:
       - ./backend/migrations/003_alert_rule_status_permission.sql:/docker-entrypoint-initdb.d/003_alert_rule_status_permission.sql:ro
       - ./backend/docker/init/004_set_app_password.sh:/docker-entrypoint-initdb.d/004_set_app_password.sh:ro
     healthcheck:
-      test: ["CMD-SHELL", "PGPASSWORD=\"$$POSTGRES_APP_PASSWORD\" psql -h 127.0.0.1 -v ON_ERROR_STOP=1 -U mapup_app -d \"$$POSTGRES_DB\" -c 'SELECT 1' > /dev/null"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 5s
       timeout: 5s
       retries: 10
       start_period: 10s
+
+  app-password-sync:
+    image: postgis/postgis:16-3.4
+    entrypoint: ["/bin/sh", "/usr/local/bin/sync_app_password.sh"]
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-geofencing}
+      POSTGRES_USER: ${POSTGRES_ADMIN_USER:-mapup}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your local .env file}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:?Set POSTGRES_APP_PASSWORD in your local .env file}
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your local .env file}
+    volumes:
+      - ./backend/docker/init/004_set_app_password.sh:/usr/local/bin/sync_app_password.sh:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   backend:
     build:
@@ -38,9 +55,11 @@ services:
       AUTH_PASSWORD: ${AUTH_PASSWORD:?Set AUTH_PASSWORD in .env}
       AUTH_SECRET: ${AUTH_SECRET:?Set AUTH_SECRET in .env}
       AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-false}
+    labels:
+      com.geofencing.app-password-sync: "required"
     depends_on:
-      postgres:
-        condition: service_healthy
+      app-password-sync:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/ready"]
       interval: 10s

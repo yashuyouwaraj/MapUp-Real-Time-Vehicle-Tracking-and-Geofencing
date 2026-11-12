@@ -24,9 +24,12 @@ existing-volume guidance.
 
 The official image runs these scripts only when initializing an empty data
 directory. Starting Compose against an existing volume does not apply new
-migrations, change role passwords, or otherwise rerun initialization. Do not
-remove the volume to resolve a credential mismatch. To update an existing
-database, inspect which numbered migrations have already run and apply only
+migrations or rerun initialization. The Compose `app-password-sync` service
+does synchronize the `mapup_app` password from `POSTGRES_APP_PASSWORD` on
+every startup, before the backend starts; it requires `POSTGRES_PASSWORD` to
+remain valid for the existing administrative account. Do not remove the volume
+to resolve an application credential mismatch. To update an existing database
+schema, inspect which numbered migrations have already run and apply only
 unapplied files administratively, for example:
 
 ```powershell

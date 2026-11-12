@@ -70,15 +70,17 @@ is no ownership, DDL, table-wide UPDATE on `alert_rules`, DELETE, or sequence
 grant.
 
 On **normal subsequent startup with the same volume**, PostgreSQL skips every
-`/docker-entrypoint-initdb.d` script. Updating `POSTGRES_PASSWORD` or
-`POSTGRES_APP_PASSWORD` in `.env` does not change a password already stored in
-that database. Do not delete the volume or expect init scripts to repair it.
-If an **existing volume needs migration or credential repair**, inspect its
-schema and roles first, back it up, and apply only outstanding numbered
-migrations and carefully reviewed administrator-side role/grant/password
-changes. Update both the runtime URL and `POSTGRES_APP_PASSWORD` to match after
-an intentional password change. The new-clone path does not need these manual
-repair steps.
+`/docker-entrypoint-initdb.d` script. Compose's `app-password-sync` service
+authenticates with the configured administrative account, synchronizes the
+`mapup_app` password from `POSTGRES_APP_PASSWORD`, and completes before the
+backend starts. This lets `docker-compose up` work with an existing volume
+without deleting data. The `POSTGRES_PASSWORD` in `.env` must still match the
+existing administrative account; changing it does not rotate that account's
+password. Compose does not apply schema migrations to an existing volume.
+If the administrative credentials need repair or an existing volume needs
+migration, inspect its schema and roles first, back it up, and apply only
+outstanding numbered migrations and carefully reviewed administrator-side
+changes. Keep the runtime URL and `POSTGRES_APP_PASSWORD` aligned.
 
 The root `.env` is local-only and ignored by Git. Never overwrite an existing
 `.env` as part of setup.
