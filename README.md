@@ -577,7 +577,19 @@ image or deploy the service.
 | --- | --- |
 | Frontend deployment | Not deployed — `<FRONTEND_HTTPS_URL>` |
 | Backend deployment | Not deployed — `<BACKEND_HTTPS_URL>` |
-| Backend Docker Hub image | Not published — `<DOCKERHUB_USERNAME>/<IMAGE>:<TAG>` |
+| Backend Docker Hub image | Published — `yashuyouwaraj/mapup-geofencing-backend:v1.0.0` |
+
+### Docker Hub – Backend Image
+
+The backend Docker image is publicly available on Docker Hub.
+
+- **Repository:** `yashuyouwaraj/mapup-geofencing-backend`
+- **Version:** `v1.0.0`
+- **Pull command:**
+
+```
+docker pull yashuyouwaraj/mapup-geofencing-backend:v1.0.0
+```
 
 Before hosting, configure secrets through the platform, terminate TLS at a
 trusted proxy, set `AUTH_COOKIE_SECURE=true`, route same-origin `/api` and
