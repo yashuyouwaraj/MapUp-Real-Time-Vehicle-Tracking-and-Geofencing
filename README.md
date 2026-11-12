@@ -8,7 +8,7 @@ MapUp is a full-stack fleet-monitoring application for managing vehicles, drawin
 | --- | --- |
 | Frontend | [https://mapup-kappa.vercel.app/](https://mapup-kappa.vercel.app/) |
 | Backend API | [https://mapup-backend-nr59.onrender.com](https://mapup-backend-nr59.onrender.com) |
-| Backend container | (https://hub.docker.com/r/yashuyouwaraj/mapup-geofencing-backend) |
+| Backend container | https://hub.docker.com/r/yashuyouwaraj/mapup-geofencing-backend |
 | Source repository | [GitHub](https://github.com/yashuyouwaraj/Geofencing-Real-time-Alert-System) |
 
 The frontend is hosted on Vercel, the Go API runs on Render, and PostgreSQL with PostGIS provides persistent application and spatial data storage. The backend image is published on Docker Hub.
