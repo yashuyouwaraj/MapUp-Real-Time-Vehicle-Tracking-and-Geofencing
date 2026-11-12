@@ -69,6 +69,21 @@ database/schema access and table/column operations the application uses; there
 is no ownership, DDL, table-wide UPDATE on `alert_rules`, DELETE, or sequence
 grant.
 
+The `.gitattributes` rule keeps mounted shell scripts in LF format for Linux
+containers, including on Windows clones. If this checkout predates that rule
+and the password script has CRLF endings, normalize it once in PowerShell
+before starting Compose:
+
+```powershell
+$script = 'backend\docker\init\004_set_app_password.sh'
+$content = [System.IO.File]::ReadAllText($script)
+[System.IO.File]::WriteAllText(
+  $script,
+  $content.Replace("`r`n", "`n"),
+  [System.Text.UTF8Encoding]::new($false)
+)
+```
+
 On **normal subsequent startup with the same volume**, PostgreSQL skips every
 `/docker-entrypoint-initdb.d` script. Compose's `app-password-sync` service
 authenticates with the configured administrative account, synchronizes the
