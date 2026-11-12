@@ -96,7 +96,8 @@ a { color: inherit; }
 .nav-item .MuiListItemText-primary { font-size: 12px; font-weight: 540; }
 .nav-item.Mui-selected { color: var(--map-sidebar-selected); background: rgba(170, 94, 122, .18); }
 .nav-item.Mui-selected .MuiListItemIcon, .nav-item.Mui-selected .MuiSvgIcon-root { color: var(--map-sidebar-selected) !important; }
-.nav-item.Mui-selected::before { content: ""; height: 19px; width: 2px; border-radius: 0 2px 2px 0; background: #D49A9A; position: absolute; left: 0; }
+.nav-item::before { content: ""; height: 19px; width: 2px; border-radius: 0 2px 2px 0; background: #D49A9A; position: absolute; left: 0; transform: scaleY(0); transform-origin: center; transition: transform 180ms ease; }
+.nav-item.Mui-selected::before { transform: scaleY(1); }
 .nav-item:hover { background: rgba(255,255,255,.055); }
 .nav-item.Mui-selected:hover { background: rgba(170,94,122,.24); }
 .sidebar-bottom { margin-top: auto; }
@@ -286,6 +287,7 @@ a { color: inherit; }
 .location-form { padding-top: 8px; }
 .live-alert-row { display: flex; align-items: center; gap: 13px; padding: 13px 0; border-bottom: 1px solid var(--map-border); }
 .live-alert-row:last-child { border-bottom: 0; }
+.live-alert-row { animation: fade-rise-in 260ms cubic-bezier(.2,.7,.2,1) both; }
 .event-marker { width: 8px; height: 8px; border-radius: 50%; background: var(--map-primary); flex-shrink: 0; }
 .event-marker.entry { background: var(--map-success); }
 .live-alert-main { flex: 1; min-width: 0; }
@@ -304,6 +306,69 @@ a { color: inherit; }
 .MuiInputBase-root, .MuiFormLabel-root { font-size: 0.8125rem; }
 .MuiCard-root { overflow: hidden; }
 .MuiSkeleton-root { background-color: var(--map-accent-soft); }
+
+@keyframes fade-rise-in {
+  from { opacity: 0; translate: 0 7px; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+.main-content > .page-stack,
+.main-content > .loading-state { animation: fade-rise-in 280ms cubic-bezier(.2,.7,.2,1) both; }
+.login-card { animation: fade-rise-in 320ms cubic-bezier(.2,.7,.2,1) both; }
+.loading-state,
+.empty-state { animation: fade-rise-in 240ms cubic-bezier(.2,.7,.2,1) both; }
+
+.nav-item {
+  transition: background-color 160ms ease, color 160ms ease;
+}
+.nav-item .MuiSvgIcon-root { transition: color 160ms ease, transform 160ms ease; }
+.nav-item:hover .MuiSvgIcon-root { transform: translateX(1px); }
+
+.metric-card {
+  animation: fade-rise-in 320ms cubic-bezier(.2,.7,.2,1) both;
+  transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
+}
+.metric-card:nth-child(2) { animation-delay: 35ms; }
+.metric-card:nth-child(3) { animation-delay: 70ms; }
+.metric-card:nth-child(4) { animation-delay: 105ms; }
+.metric-card:nth-child(5) { animation-delay: 140ms; }
+.metric-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 5px 16px rgba(39,25,32,.08);
+  border-color: color-mix(in srgb, var(--map-accent) 24%, var(--map-border));
+}
+.metric-icon { transition: background-color 180ms ease, transform 180ms ease; }
+.metric-card:hover .metric-icon { transform: scale(1.04); }
+.dashboard-grid > .MuiCard-root,
+.recent-grid > .MuiCard-root { animation: fade-rise-in 320ms cubic-bezier(.2,.7,.2,1) both; }
+.dashboard-grid > .MuiCard-root:nth-child(2),
+.recent-grid > .MuiCard-root:nth-child(2) { animation-delay: 45ms; }
+.dashboard-grid > .MuiCard-root:nth-child(3) { animation-delay: 90ms; }
+.dashboard-grid > .MuiCard-root:nth-child(4) { animation-delay: 135ms; }
+
+.data-table .MuiTableRow-root { transition: background-color 150ms ease; }
+.data-table tbody tr:nth-child(-n+5) { animation: fade-rise-in 220ms ease both; }
+.live-alert-row { transition: background-color 160ms ease; }
+.vehicle-position-item {
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.MuiButton-root,
+.MuiIconButton-root,
+.text-link,
+.MuiInputBase-root,
+.MuiFormLabel-root {
+  transition-duration: 160ms;
+  transition-timing-function: ease;
+}
+.MuiButton-root { transition-property: transform, background-color, box-shadow, border-color, color; }
+.MuiButton-root:active:not(.Mui-disabled) { transform: scale(.985); }
+.MuiButton-root.Mui-disabled { transform: none; }
+.MuiIconButton-root { transition-property: background-color, color, transform; }
+.MuiIconButton-root:active:not(.Mui-disabled) { transform: scale(.94); }
+.MuiInputBase-root { transition-property: border-color, box-shadow, background-color; }
+.MuiInputBase-root.Mui-focused { box-shadow: 0 0 0 2px color-mix(in srgb, var(--map-focus) 15%, transparent); }
+.text-link { transition-property: color, opacity; }
 
 @media (max-width: 1250px) {
   .metric-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
