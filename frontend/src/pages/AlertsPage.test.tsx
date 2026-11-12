@@ -47,6 +47,39 @@ afterEach(() => {
 })
 
 describe('alert-rule status controls', () => {
+  it('shows API rule and persisted event totals instead of treating rules as notifications', async () => {
+    mockAlertPage('active')
+    vi.mocked(api.alertRules).mockResolvedValue({
+      alerts: [
+        makeRule('active'),
+        { ...makeRule('inactive'), alert_id: 'rule_00000000-0000-0000-0000-000000000002' },
+      ],
+      time_ns: '1',
+    })
+    vi.mocked(api.alertHistory).mockResolvedValue({
+      alerts: [{
+        event_id: 'event-1',
+        event_type: 'entry',
+        timestamp: '2026-11-12T10:00:00Z',
+        vehicle: { vehicle_id: 'vehicle-1', vehicle_number: 'V-1', driver_name: 'Driver' },
+        geofence: { geofence_id: 'geo-1', geofence_name: 'Test zone', category: 'restricted_zone' },
+        location: { latitude: 12, longitude: 77 },
+      }],
+      total_count: 4,
+      page: 1,
+      limit: 25,
+      total_pages: 1,
+      has_previous: false,
+      has_next: false,
+      time_ns: '1',
+    })
+    renderAlertsPage()
+
+    expect(await screen.findByText('2 rules returned by the API')).toBeDefined()
+    expect(screen.getByText('4 matching persisted alerts · newest first')).toBeDefined()
+    expect(screen.getByText('0 session events')).toBeDefined()
+  })
+
   it('shows pending state and refreshes the rule after a successful update', async () => {
     let status: AlertRule['status'] = 'active'
     mockAlertPage(status)

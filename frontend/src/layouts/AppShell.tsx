@@ -1,7 +1,6 @@
 import {
   AppBar,
   Avatar,
-  Badge,
   Box,
   Chip,
   Divider,
@@ -22,12 +21,12 @@ import {
   Brightness7Outlined,
   LogoutOutlined,
   MenuOutlined,
-  NotificationsOutlined,
   WifiTetheringOutlined,
 } from '@mui/icons-material'
 import { NavLink, useLocation } from 'react-router-dom'
-import { useAppData, type ApiStatus } from '../contexts/AppDataContext'
+import type { ApiStatus } from '../contexts/AppDataContext'
 import type { WebSocketStatus } from '../contexts/WebSocketContext'
+import { NotificationCenter } from '../components/NotificationCenter'
 
 interface NavigationItem {
   label: string
@@ -65,7 +64,6 @@ export function AppShell({
   const theme = useTheme()
   const mobile = useMediaQuery(theme.breakpoints.down('md'))
   const location = useLocation()
-  const { alerts } = useAppData()
   const nav = (
     <Box className="sidebar-content">
       <Box className="brand-lockup">
@@ -155,13 +153,7 @@ export function AppShell({
                 {themeMode === 'light' ? <Brightness4Outlined /> : <Brightness7Outlined />}
               </IconButton>
             </Tooltip>
-            <Tooltip title={`${alerts.length} live alerts this session`}>
-              <IconButton aria-label={`${alerts.length} live alerts`}>
-                <Badge badgeContent={alerts.length} color="secondary" max={99}>
-                  <NotificationsOutlined />
-                </Badge>
-              </IconButton>
-            </Tooltip>
+            <NotificationCenter />
             <Tooltip title="Sign out">
               <IconButton aria-label="Sign out" onClick={onLogout}>
                 <LogoutOutlined />

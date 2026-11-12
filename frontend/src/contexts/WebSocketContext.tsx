@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import { useAppData } from './AppDataContext'
 import type { LiveAlert } from '../types/api'
 import { api, websocketURL } from '../api/client'
+import { isLiveAlert } from '../utils/liveAlert'
 
 export type WebSocketStatus = 'connecting' | 'connected' | 'reconnecting' | 'disconnected'
 
@@ -112,22 +113,6 @@ export function useWebSocket() {
   const context = useContext(WebSocketContext)
   if (!context) throw new Error('useWebSocket must be used within WebSocketProvider')
   return context
-}
-
-function isLiveAlert(value: unknown): value is LiveAlert {
-  if (!value || typeof value !== 'object') return false
-  const candidate = value as Partial<LiveAlert>
-  return typeof candidate.event_id === 'string' &&
-    (candidate.event_type === 'entry' || candidate.event_type === 'exit') &&
-    typeof candidate.timestamp === 'string' &&
-    !!candidate.vehicle && typeof candidate.vehicle.vehicle_id === 'string' &&
-    typeof candidate.vehicle.vehicle_number === 'string' &&
-    typeof candidate.vehicle.driver_name === 'string' &&
-    !!candidate.geofence && typeof candidate.geofence.geofence_id === 'string' &&
-    typeof candidate.geofence.geofence_name === 'string' &&
-    typeof candidate.geofence.category === 'string' &&
-    !!candidate.location && typeof candidate.location.latitude === 'number' &&
-    typeof candidate.location.longitude === 'number'
 }
 
 function encodeBase64Url(bytes: Uint8Array): string {

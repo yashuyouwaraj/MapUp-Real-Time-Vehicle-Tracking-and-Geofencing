@@ -121,6 +121,25 @@ a { color: inherit; }
 .connection-down { color: var(--map-error) !important; border-color: color-mix(in srgb, var(--map-error) 30%, transparent) !important; background: color-mix(in srgb, var(--map-error) 7%, transparent) !important; }
 .connection-pending { color: var(--map-muted) !important; border-color: color-mix(in srgb, var(--map-muted) 24%, transparent) !important; background: transparent !important; }
 .header-divider { max-height: 26px; align-self: center; }
+.notification-popover-paper { width: min(390px, calc(100vw - 24px)); max-height: min(520px, calc(100vh - 84px)); overflow: hidden; border: 1px solid var(--map-border); background: var(--map-surface) !important; color: var(--map-text); box-shadow: 0 12px 36px rgba(39,25,32,.18) !important; }
+.notification-center { display: flex; max-height: inherit; flex-direction: column; }
+.notification-center-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px 11px; }
+.notification-center-heading .MuiButton-root { flex: 0 0 auto; font-size: 10px; }
+.notification-error { margin: 10px 12px 0; font-size: 11px; }
+.notification-list { overflow-y: auto; }
+.notification-item { display: flex; align-items: flex-start !important; gap: 10px; padding: 12px 14px !important; border-bottom: 1px solid var(--map-border) !important; }
+.notification-item:last-child { border-bottom: 0 !important; }
+.notification-state-dot { width: 8px; height: 8px; flex: 0 0 auto; margin-top: 6px; border-radius: 50%; }
+.notification-state-dot.is-unread { background: var(--map-primary); }
+.notification-state-dot.is-read { border: 1px solid var(--map-muted); background: transparent; }
+.notification-item .MuiListItemText-root { min-width: 0; margin: 0; }
+.notification-item .MuiListItemText-primary { overflow-wrap: anywhere; }
+.notification-event-title { font-weight: 600; }
+.notification-item.is-read .notification-event-title { font-weight: 450; }
+.notification-item .MuiListItemText-secondary { margin-top: 2px; color: var(--map-muted); font-size: 10px; line-height: 1.5; }
+.notification-item .MuiChip-root { height: 20px; flex: 0 0 auto; margin-top: 1px; font-size: 9px; }
+.notification-empty { display: flex; min-height: 140px; flex-direction: column; align-items: center; justify-content: center; gap: 7px; padding: 20px; text-align: center; }
+.notification-empty .MuiTypography-caption { max-width: 230px; }
 .profile-avatar { width: 30px !important; height: 30px !important; background: var(--map-accent-soft) !important; color: var(--map-accent) !important; font-weight: 700 !important; }
 .profile-label { min-width: 92px; }
 .profile-label .MuiTypography-body2 { font-size: 11px; }

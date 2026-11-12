@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api } from '../api/client'
+import { clearNotificationReadState } from '../utils/notificationReadState'
 
 export type AuthStatus = 'loading' | 'authenticated' | 'unauthenticated' | 'unavailable'
 
@@ -19,7 +20,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setStatus('loading')
     try {
       const session = await api.session()
-      setStatus(session.authenticated ? 'authenticated' : 'unauthenticated')
+      if (session.authenticated) {
+        setStatus('authenticated')
+      } else {
+        clearNotificationSession()
+        setStatus('unauthenticated')
+      }
     } catch {
       setStatus('unavailable')
     }
@@ -27,16 +33,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(async (username: string, password: string) => {
     await api.login(username, password)
+    clearNotificationSession()
     setStatus('authenticated')
   }, [])
 
   const logout = useCallback(async () => {
     await api.logout()
+    clearNotificationSession()
     setStatus('unauthenticated')
   }, [])
 
   useEffect(() => {
-    const handleUnauthorized = () => setStatus('unauthenticated')
+    const handleUnauthorized = () => {
+      clearNotificationSession()
+      setStatus('unauthenticated')
+    }
     window.addEventListener('mapup:unauthorized', handleUnauthorized)
     void checkSession()
     return () => window.removeEventListener('mapup:unauthorized', handleUnauthorized)
@@ -50,4 +61,9 @@ export function useAuth() {
   const context = useContext(AuthContext)
   if (!context) throw new Error('useAuth must be used within AuthProvider')
   return context
+}
+
+function clearNotificationSession() {
+  clearNotificationReadState()
+  window.dispatchEvent(new Event('mapup:session-ended'))
 }

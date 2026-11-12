@@ -1,14 +1,30 @@
 // @vitest-environment jsdom
 import { createElement, StrictMode } from 'react'
-import { act, render } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../api/client'
+import { NotificationCenter } from '../components/NotificationCenter'
 import { AppDataProvider } from './AppDataContext'
 import { reconnectDelay, WebSocketProvider } from './WebSocketContext'
 
 afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+beforeEach(() => {
+  vi.spyOn(api, 'alertHistory').mockResolvedValue({
+    alerts: [],
+    total_count: 0,
+    page: 1,
+    limit: 100,
+    total_pages: 0,
+    has_previous: false,
+    has_next: false,
+    time_ns: '1',
+  })
 })
 
 function stubWebCrypto() {
@@ -230,5 +246,64 @@ describe('WebSocketProvider', () => {
     })
     expect(sockets).toHaveLength(1)
     expect(tickets).toHaveBeenCalledOnce()
+  })
+
+  it('updates notification list and unread badge for new WebSocket events without duplicates', async () => {
+    stubWebCrypto()
+    vi.spyOn(api, 'websocketTicket').mockResolvedValue({
+      ticket: 'ticket-one',
+      challenge: base64Url(new Uint8Array(32)),
+      expires_in: 45,
+      time_ns: '1',
+    })
+    const sockets: MockWebSocket[] = []
+    class MockWebSocket {
+      onopen: (() => void) | null = null
+      onmessage: ((event: MessageEvent) => void) | null = null
+      onerror: (() => void) | null = null
+      onclose: (() => void) | null = null
+      close = vi.fn()
+
+      constructor() {
+        sockets.push(this)
+      }
+    }
+    vi.stubGlobal('WebSocket', MockWebSocket)
+    render(
+      createElement(
+        MemoryRouter,
+        null,
+        createElement(
+          AppDataProvider,
+          null,
+          createElement(WebSocketProvider, null, createElement(NotificationCenter)),
+        ),
+      ),
+    )
+    await waitFor(() => expect(sockets).toHaveLength(1))
+    const socket = sockets[0]
+    expect(socket).toBeDefined()
+
+    const event = {
+      event_id: 'event-1',
+      event_type: 'entry',
+      timestamp: '2026-11-12T10:00:00Z',
+      vehicle: { vehicle_id: 'vehicle-1', vehicle_number: 'V-1', driver_name: 'Driver' },
+      geofence: { geofence_id: 'geo-1', geofence_name: 'Office Zone', category: 'restricted_zone' },
+      location: { latitude: 12, longitude: 77 },
+    }
+    await act(async () => {
+      socket?.onmessage?.({ data: JSON.stringify(event) } as MessageEvent)
+    })
+    expect(screen.getByRole('button', { name: 'Notifications (1 unread)' })).toBeDefined()
+
+    await act(async () => {
+      socket?.onmessage?.({ data: JSON.stringify(event) } as MessageEvent)
+    })
+    expect(screen.getByRole('button', { name: 'Notifications (1 unread)' })).toBeDefined()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Notifications (1 unread)' }))
+    expect(await screen.findByText('Office Zone')).toBeDefined()
+    expect(screen.getByText('V-1 · Entry')).toBeDefined()
   })
 })

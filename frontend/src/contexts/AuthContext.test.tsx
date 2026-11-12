@@ -3,13 +3,18 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../api/client'
 import { AuthProvider, useAuth } from './AuthContext'
+import {
+  loadNotificationReadIDs,
+  saveNotificationReadIDs,
+} from '../utils/notificationReadState'
 
 function AuthProbe() {
-  const { status, login } = useAuth()
+  const { status, login, logout } = useAuth()
   return (
     <>
       <output aria-label="Authentication status">{status}</output>
       <button onClick={() => void login('operator', 'test-password')}>Log in</button>
+      <button onClick={() => void logout()}>Log out</button>
     </>
   )
 }
@@ -17,6 +22,7 @@ function AuthProbe() {
 describe('AuthProvider', () => {
   afterEach(() => {
     cleanup()
+    sessionStorage.clear()
     vi.restoreAllMocks()
   })
 
@@ -30,6 +36,7 @@ describe('AuthProvider', () => {
   })
 
   it('moves from unauthenticated to authenticated after login succeeds', async () => {
+    saveNotificationReadIDs(new Set(['old-event']))
     vi.spyOn(api, 'session').mockResolvedValue({ authenticated: false, time_ns: '1' })
     const login = vi.spyOn(api, 'login').mockResolvedValue({ status: 'authenticated', time_ns: '1' })
     render(<AuthProvider><AuthProbe /></AuthProvider>)
@@ -37,11 +44,29 @@ describe('AuthProvider', () => {
     await waitFor(() => {
       expect(screen.getByLabelText('Authentication status').textContent).toBe('unauthenticated')
     })
+    expect(loadNotificationReadIDs().size).toBe(0)
     fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
 
     await waitFor(() => {
       expect(screen.getByLabelText('Authentication status').textContent).toBe('authenticated')
     })
     expect(login).toHaveBeenCalledWith('operator', 'test-password')
+  })
+
+  it('clears notification read state on logout before another session starts', async () => {
+    saveNotificationReadIDs(new Set(['event-1']))
+    vi.spyOn(api, 'session').mockResolvedValue({ authenticated: true, time_ns: '1' })
+    vi.spyOn(api, 'logout').mockResolvedValue({ status: 'logged_out', time_ns: '2' })
+    render(<AuthProvider><AuthProbe /></AuthProvider>)
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Authentication status').textContent).toBe('authenticated')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Log out' }))
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Authentication status').textContent).toBe('unauthenticated')
+    })
+    expect(loadNotificationReadIDs().size).toBe(0)
   })
 })
