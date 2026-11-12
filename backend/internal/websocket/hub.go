@@ -78,7 +78,16 @@ var upgrader = websocket.Upgrader{
 			return true
 		}
 		parsed, err := url.Parse(origin)
-		return err == nil && parsed.Host == request.Host
+		if err != nil || parsed.Host == "" || parsed.Host != request.Host {
+			return false
+		}
+		requestScheme := "http"
+		if request.TLS != nil {
+			requestScheme = "https"
+		} else if forwarded := request.Header.Get("X-Forwarded-Proto"); forwarded == "http" || forwarded == "https" {
+			requestScheme = forwarded
+		}
+		return parsed.Scheme == requestScheme
 	},
 }
 

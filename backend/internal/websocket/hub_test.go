@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -47,6 +48,43 @@ func connectWebsocket(t *testing.T, server *httptest.Server) *websocket.Conn {
 		t.Fatalf("dial websocket: %v", err)
 	}
 	return conn
+}
+
+func TestWebsocketOriginMustMatchRequestHost(t *testing.T) {
+	hub := testHub()
+	server := startWebsocketServer(t, hub)
+	websocketURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/ws/alerts"
+
+	headers := http.Header{}
+	headers.Set("Origin", "https://attacker.example")
+	connection, response, err := websocket.DefaultDialer.Dial(websocketURL, headers)
+	if err == nil {
+		_ = connection.Close()
+		t.Fatal("WebSocket handshake with a foreign origin succeeded")
+	}
+	if response == nil || response.StatusCode != http.StatusForbidden {
+		t.Fatalf("foreign-origin WebSocket status = %v, want %d", response, http.StatusForbidden)
+	}
+
+	headers.Set("Origin", "https"+strings.TrimPrefix(server.URL, "http"))
+	connection, response, err = websocket.DefaultDialer.Dial(websocketURL, headers)
+	if err == nil {
+		_ = connection.Close()
+		t.Fatal("WebSocket handshake with a mismatched origin scheme succeeded")
+	}
+	if response == nil || response.StatusCode != http.StatusForbidden {
+		t.Fatalf("mismatched-scheme WebSocket status = %v, want %d", response, http.StatusForbidden)
+	}
+
+	headers.Set("Origin", server.URL)
+	connection, response, err = websocket.DefaultDialer.Dial(websocketURL, headers)
+	if err != nil {
+		if response != nil {
+			t.Fatalf("same-origin WebSocket handshake failed (HTTP %d): %v", response.StatusCode, err)
+		}
+		t.Fatalf("same-origin WebSocket handshake failed: %v", err)
+	}
+	_ = connection.Close()
 }
 
 func waitForClientCount(t *testing.T, hub *Hub, expected int) {

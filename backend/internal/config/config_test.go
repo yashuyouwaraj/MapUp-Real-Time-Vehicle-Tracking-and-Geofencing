@@ -10,6 +10,7 @@ import (
 func setValidEnvironment(t *testing.T) {
 	t.Helper()
 	t.Setenv("DATABASE_URL", "postgres://user:pass@localhost/geofencing?sslmode=verify-full")
+	t.Setenv("SERVER_HOST", "")
 	t.Setenv("SERVER_PORT", "")
 	t.Setenv("GIN_MODE", "")
 	t.Setenv("AUTH_USERNAME", "operator")
@@ -29,6 +30,7 @@ func TestLoadUsesDevelopmentDefaultsAndAllowsProductionValues(t *testing.T) {
 		t.Fatalf("load defaults: %v", err)
 	}
 	if cfg.GinMode != gin.DebugMode ||
+		cfg.ServerHost != "" ||
 		cfg.DatabaseConnectTimeout != 5*time.Second ||
 		cfg.RequestTimeout != 15*time.Second ||
 		cfg.LocationRateLimitMax != 120 ||
@@ -37,6 +39,7 @@ func TestLoadUsesDevelopmentDefaultsAndAllowsProductionValues(t *testing.T) {
 	}
 
 	t.Setenv("GIN_MODE", gin.ReleaseMode)
+	t.Setenv("SERVER_HOST", "127.0.0.1")
 	t.Setenv("AUTH_COOKIE_SECURE", "true")
 	t.Setenv("DATABASE_CONNECT_TIMEOUT", "3s")
 	t.Setenv("REQUEST_TIMEOUT", "20s")
@@ -47,6 +50,7 @@ func TestLoadUsesDevelopmentDefaultsAndAllowsProductionValues(t *testing.T) {
 		t.Fatalf("load production settings: %v", err)
 	}
 	if cfg.GinMode != gin.ReleaseMode ||
+		cfg.ServerHost != "127.0.0.1" ||
 		cfg.DatabaseConnectTimeout != 3*time.Second ||
 		cfg.RequestTimeout != 20*time.Second ||
 		cfg.LocationRateLimitMax != 25 ||

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -115,7 +116,7 @@ func run(logger *slog.Logger) error {
 	business.GET("/violations/history", violationHandler.History)
 
 	server := &http.Server{
-		Addr:              ":" + cfg.ServerPort,
+		Addr:              net.JoinHostPort(cfg.ServerHost, cfg.ServerPort),
 		Handler:           router,
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
@@ -186,6 +187,7 @@ func newRouter(logger *slog.Logger, requestTimeout time.Duration) *gin.Engine {
 		}),
 		gin.Logger(),
 		requestContextMiddleware(requestTimeout),
+		auth.OriginCheckMiddleware(),
 	)
 	router.NoRoute(func(c *gin.Context) {
 		handlers.WriteAPIError(c, http.StatusNotFound, "not found", requestStartedAt(c))

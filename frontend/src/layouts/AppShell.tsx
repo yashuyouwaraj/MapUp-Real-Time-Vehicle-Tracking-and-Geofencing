@@ -26,7 +26,7 @@ import {
   WifiTetheringOutlined,
 } from '@mui/icons-material'
 import { NavLink, useLocation } from 'react-router-dom'
-import { useAppData } from '../contexts/AppDataContext'
+import { useAppData, type ApiStatus } from '../contexts/AppDataContext'
 import type { WebSocketStatus } from '../contexts/WebSocketContext'
 
 interface NavigationItem {
@@ -45,7 +45,7 @@ interface AppShellProps {
   themeMode: 'light' | 'dark'
   onThemeToggle: () => void
   websocketStatus: WebSocketStatus
-  apiOnline: boolean
+  apiStatus: ApiStatus
   onLogout: () => void
 }
 
@@ -59,7 +59,7 @@ export function AppShell({
   themeMode,
   onThemeToggle,
   websocketStatus,
-  apiOnline,
+  apiStatus,
   onLogout,
 }: AppShellProps) {
   const theme = useTheme()
@@ -103,7 +103,9 @@ export function AppShell({
           <Box>
             <Typography variant="body2" sx={{ fontWeight: 600 }}>Alert stream</Typography>
             <Typography variant="caption" color="text.secondary">
-              {websocketStatus === 'connected' ? 'Connected' : websocketStatus === 'disconnected' ? 'Disconnected' : 'Reconnecting'}
+              {websocketStatus === 'connected' ? 'Connected'
+                : websocketStatus === 'disconnected' ? 'Disconnected'
+                  : websocketStatus === 'connecting' ? 'Connecting' : 'Reconnecting'}
             </Typography>
           </Box>
         </Box>
@@ -138,10 +140,16 @@ export function AppShell({
               </Typography>
             </Box>
             <Box className="header-status">
-              <StatusChip label={apiOnline ? 'API online' : 'API offline'} online={apiOnline} />
               <StatusChip
-                label={websocketStatus === 'connected' ? 'Live connected' : websocketStatus === 'disconnected' ? 'Live offline' : 'Live reconnecting'}
-                online={websocketStatus === 'connected'}
+                label={apiStatus === 'checking' ? 'Checking API' : apiStatus === 'online' ? 'API online' : 'API offline'}
+                state={apiStatus === 'checking' ? 'pending' : apiStatus === 'online' ? 'up' : 'down'}
+              />
+              <StatusChip
+                label={websocketStatus === 'connected' ? 'Live connected'
+                  : websocketStatus === 'disconnected' ? 'Live offline'
+                    : websocketStatus === 'connecting' ? 'Live connecting' : 'Live reconnecting'}
+                state={websocketStatus === 'connected' ? 'up'
+                  : websocketStatus === 'disconnected' ? 'down' : 'pending'}
                 icon={<WifiTetheringOutlined />}
               />
             </Box>
@@ -182,11 +190,11 @@ export function AppShell({
 
 function StatusChip({
   label,
-  online,
+  state,
   icon,
 }: {
   label: string
-  online: boolean
+  state: 'up' | 'down' | 'pending'
   icon?: React.ReactElement
 }) {
   return (
@@ -194,7 +202,7 @@ function StatusChip({
       size="small"
       icon={icon}
       label={label}
-      className={`connection-chip ${online ? 'connection-up' : 'connection-down'}`}
+      className={`connection-chip connection-${state}`}
       variant="outlined"
     />
   )

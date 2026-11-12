@@ -11,6 +11,7 @@ import (
 
 type Config struct {
 	DatabaseURL             string
+	ServerHost              string
 	ServerPort              string
 	GinMode                 string
 	AuthUsername            string
@@ -27,6 +28,7 @@ func Load() (Config, error) {
 	var err error
 	cfg := Config{
 		DatabaseURL:    os.Getenv("DATABASE_URL"),
+		ServerHost:     os.Getenv("SERVER_HOST"),
 		ServerPort:     envOrDefault("SERVER_PORT", "8080"),
 		GinMode:        envOrDefault("GIN_MODE", gin.DebugMode),
 		AuthUsername:   os.Getenv("AUTH_USERNAME"),

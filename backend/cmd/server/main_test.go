@@ -62,6 +62,33 @@ func TestFrameworkErrorsUseAPIResponseEnvelope(t *testing.T) {
 	}
 }
 
+func TestRouterRejectsCrossOriginMutations(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	router := newRouter(logger, time.Second)
+	router.POST("/mutation", func(c *gin.Context) {
+		c.Status(http.StatusNoContent)
+	})
+
+	request := httptest.NewRequest(http.MethodPost, "http://example.test/mutation", nil)
+	request.Header.Set("Origin", "https://attacker.example")
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin mutation status = %d, want %d", response.Code, http.StatusForbidden)
+	}
+	var body struct {
+		TimeNS string `json:"time_ns"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode origin error: %v", err)
+	}
+	if body.TimeNS == "" {
+		t.Fatal("origin error omitted time_ns")
+	}
+}
+
 func TestRequestTimeoutDoesNotApplyToWebSocketPath(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))

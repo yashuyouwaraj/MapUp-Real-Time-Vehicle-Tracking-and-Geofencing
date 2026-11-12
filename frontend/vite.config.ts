@@ -10,7 +10,7 @@ export default defineConfig(({ mode }) => {
       proxy: {
         '/api': {
           target: backend,
-          changeOrigin: true,
+          changeOrigin: false,
           rewrite: (path) => path.replace(/^\/api/, ''),
         },
         '/ws': { target: backend, ws: true, changeOrigin: false },

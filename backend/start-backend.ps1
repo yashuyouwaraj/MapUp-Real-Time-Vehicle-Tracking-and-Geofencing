@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 
-$rootDirectory = $PSScriptRoot
-$backendDirectory = Join-Path $rootDirectory 'backend'
+$backendDirectory = $PSScriptRoot
+$rootDirectory = Split-Path -Parent $backendDirectory
 $environmentFile = Join-Path $rootDirectory '.env'
 $goModuleFile = Join-Path $backendDirectory 'go.mod'
 $goSumFile = Join-Path $backendDirectory 'go.sum'
@@ -83,6 +83,7 @@ foreach ($key in $environmentValues.Keys) {
     [Environment]::SetEnvironmentVariable($key, $environmentValues[$key], 'Process')
 }
 
+$env:SERVER_HOST = '127.0.0.1'
 $port = if ([string]::IsNullOrWhiteSpace($env:SERVER_PORT)) { '8080' } else { $env:SERVER_PORT }
 if ($port -notmatch '^\d{1,5}$' -or [int]$port -lt 1 -or [int]$port -gt 65535) {
     throw 'SERVER_PORT must be a valid TCP port.'
@@ -157,9 +158,9 @@ func main() {
         }
     }
 
-    Write-Host "Starting backend at http://127.0.0.1:$port"
-    Write-Host "Health: http://127.0.0.1:$port/health"
-    Write-Host "Readiness: http://127.0.0.1:$port/ready"
+    Write-Host "Starting backend at http://${env:SERVER_HOST}:$port"
+    Write-Host "Health: http://${env:SERVER_HOST}:$port/health"
+    Write-Host "Readiness: http://${env:SERVER_HOST}:$port/ready"
     Write-Host 'Press Ctrl+C to stop the backend.'
     & $goCommand.Source run ./cmd/server
     if ($LASTEXITCODE -ne 0) {

@@ -119,6 +119,7 @@ a { color: inherit; }
 .connection-chip .MuiChip-icon { font-size: 14px; margin-left: 7px; }
 .connection-up { color: var(--map-success) !important; border-color: color-mix(in srgb, var(--map-success) 30%, transparent) !important; background: color-mix(in srgb, var(--map-success) 7%, transparent) !important; }
 .connection-down { color: var(--map-error) !important; border-color: color-mix(in srgb, var(--map-error) 30%, transparent) !important; background: color-mix(in srgb, var(--map-error) 7%, transparent) !important; }
+.connection-pending { color: var(--map-muted) !important; border-color: color-mix(in srgb, var(--map-muted) 24%, transparent) !important; background: transparent !important; }
 .header-divider { max-height: 26px; align-self: center; }
 .profile-avatar { width: 30px !important; height: 30px !important; background: var(--map-accent-soft) !important; color: var(--map-accent) !important; font-weight: 700 !important; }
 .profile-label { min-width: 92px; }

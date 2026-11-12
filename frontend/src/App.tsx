@@ -125,7 +125,7 @@ function Application() {
       themeMode={mode}
       onThemeToggle={toggleMode}
       websocketStatus={status}
-      apiOnline={apiStatus === 'online'}
+      apiStatus={apiStatus}
       onLogout={() => void logout()}
     >
       <Suspense fallback={<PageLoading />}>

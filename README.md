@@ -107,9 +107,13 @@ Create a new geofence with polygonal boundaries.
 `POST /auth/login` accepts `{"username":"...","password":"..."}` and sets an
 eight-hour signed `HttpOnly`, `SameSite=Strict` session cookie.
 `GET /auth/session` reports whether the cookie is valid, and
-`POST /auth/logout` clears it. Credentials and the signing key are configured
-only in the backend environment. Every business endpoint below and
-`/ws/alerts` requires the session cookie; `/health` and `/ready` are public.
+`POST /auth/logout` clears the browser cookie. The cookie is a custom
+HMAC-SHA256-signed expiry token, not a JWT. Logout does not revoke a copied
+token; it remains valid until its eight-hour expiry. Credentials and the
+signing key are configured only in the backend environment. Every business
+endpoint below and `/ws/alerts` requires the session cookie; `/health` and
+`/ready` are public. Unsafe requests reject mismatched browser Origin/Referer
+metadata; non-browser clients without that metadata remain supported.
 Authentication and error responses include `time_ns`.
 
 ---
@@ -698,6 +702,15 @@ accounts or role tiers. Keep `AUTH_COOKIE_SECURE=false` only for local HTTP
 development; use `true` behind HTTPS in any hosted environment. Do not expose
 the application publicly until TLS termination and deployment settings are
 configured and verified.
+
+Security limitations: the operator password is supplied as a secret
+environment value and checked using a constant-time SHA-256 comparison; it is
+not stored as a bcrypt/Argon2 password hash. Login has no dedicated
+rate-limiter. Logout clears the browser cookie but does not revoke copied
+tokens, and an established WebSocket is authenticated only at its handshake
+and is not revalidated on expiry/logout. Use a managed secret store, add
+account/login throttling, and use server-side revocable sessions before
+public deployment.
 
 ## Local Compose deployment
 

@@ -57,8 +57,10 @@ func TestProtectedRequestsRequireValidCredentials(t *testing.T) {
 		router.ServeHTTP(loginResponse, request)
 		assertStatusAndTimeNS(t, loginResponse, http.StatusOK)
 		cookies := loginResponse.Result().Cookies()
-		if len(cookies) != 1 || !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteStrictMode {
-			t.Fatalf("login cookie does not have required browser protections: %+v", cookies)
+		if len(cookies) != 1 || !cookies[0].HttpOnly || cookies[0].Secure ||
+			cookies[0].SameSite != http.SameSiteStrictMode ||
+			cookies[0].Path != "/" || cookies[0].MaxAge != int(sessionTTL.Seconds()) {
+			t.Fatal("login cookie does not have required browser protections")
 		}
 
 		businessResponse := httptest.NewRecorder()
@@ -69,6 +71,70 @@ func TestProtectedRequestsRequireValidCredentials(t *testing.T) {
 			t.Fatalf("authorized request status = %d, want %d", businessResponse.Code, http.StatusNoContent)
 		}
 	})
+}
+
+func TestLoginSecureCookieAttributes(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	authenticator, err := New("operator", "unit-test-password", []byte("unit-test-signing-key-that-is-at-least-32-bytes"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := gin.New()
+	router.POST("/auth/login", authenticator.Login)
+
+	request := httptest.NewRequest(http.MethodPost, "/auth/login",
+		strings.NewReader(`{"username":"operator","password":"unit-test-password"}`))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+
+	cookies := response.Result().Cookies()
+	if response.Code != http.StatusOK || len(cookies) != 1 {
+		t.Fatalf("login status/cookies = %d/%d, want 200/1", response.Code, len(cookies))
+	}
+	cookie := cookies[0]
+	if !cookie.HttpOnly || !cookie.Secure || cookie.SameSite != http.SameSiteStrictMode ||
+		cookie.Path != "/" || cookie.MaxAge != int(sessionTTL.Seconds()) {
+		t.Fatal("secure login cookie has unexpected attributes")
+	}
+}
+
+func TestLogoutClearsCookieButDoesNotRevokeCopiedToken(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	authenticator, err := New("operator", "unit-test-password", []byte("unit-test-signing-key-that-is-at-least-32-bytes"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := gin.New()
+	router.POST("/auth/login", authenticator.Login)
+	router.POST("/auth/logout", authenticator.Logout)
+
+	loginRequest := httptest.NewRequest(http.MethodPost, "/auth/login",
+		strings.NewReader(`{"username":"operator","password":"unit-test-password"}`))
+	loginRequest.Header.Set("Content-Type", "application/json")
+	loginResponse := httptest.NewRecorder()
+	router.ServeHTTP(loginResponse, loginRequest)
+	if loginResponse.Code != http.StatusOK {
+		t.Fatalf("login status = %d, want %d", loginResponse.Code, http.StatusOK)
+	}
+	issuedCookie := loginResponse.Result().Cookies()[0]
+
+	logoutRequest := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
+	logoutRequest.AddCookie(issuedCookie)
+	logoutResponse := httptest.NewRecorder()
+	router.ServeHTTP(logoutResponse, logoutRequest)
+	assertStatusAndTimeNS(t, logoutResponse, http.StatusOK)
+
+	clearedCookies := logoutResponse.Result().Cookies()
+	if len(clearedCookies) != 1 || clearedCookies[0].Value != "" || clearedCookies[0].MaxAge >= 0 {
+		t.Fatal("logout did not clear the browser cookie")
+	}
+
+	replay := httptest.NewRequest(http.MethodGet, "/", nil)
+	replay.AddCookie(issuedCookie)
+	if !authenticator.HasValidSession(replay) {
+		t.Fatal("expected current stateless logout behavior: copied signed token remains valid until expiry")
+	}
 }
 
 func TestLoginRejectsMissingCredentialsWithTimeNS(t *testing.T) {

@@ -127,6 +127,16 @@ route and `/ws/alerts` requires the session. Use HTTPS and set
 `AUTH_COOKIE_SECURE=true` in hosted deployments. Do not expose an HTTP
 deployment publicly.
 
+The cookie is a custom HMAC-SHA256 expiry token, not a JWT. Logout clears the
+browser cookie but does not revoke a copied token; it remains valid until
+expiry. Existing WebSocket connections are checked at handshake only and can
+remain connected after logout or expiry. Login has no dedicated rate limit,
+and the configured operator password is not stored as a bcrypt/Argon2 hash.
+Unsafe requests reject mismatched Origin/Referer metadata when browsers send
+it; requests without browser-origin metadata are allowed for command-line API
+clients. These single-operator assessment limitations must be addressed
+before public deployment.
+
 ## Run locally with Go and Vite
 
 Prerequisites:
@@ -139,30 +149,36 @@ Prerequisites:
   direct-host `DATABASE_URL` and backend authentication settings. The backend
   launcher does not start, restart, or modify PostgreSQL.
 
-Open two PowerShell terminals in the project root (or any other directory).
-Run one command in each terminal:
+From the repository root, open two PowerShell terminals and run one command
+in each:
 
 ```powershell
-.\start-backend.ps1
+.\backend\start-backend.ps1
 ```
 
 ```powershell
-.\start-frontend.ps1
+.\frontend\start-frontend.ps1
 ```
+
+Both scripts resolve project files from their own locations, so they can also
+be invoked by full path while PowerShell is in another working directory.
 
 The backend launcher reads the required runtime settings from the existing
 root `.env` into its process environment without displaying their values. It
 downloads Go modules, verifies their integrity, performs a read-only database
-readiness check, and runs the existing Go server entry point. It uses
-`SERVER_PORT` from `.env` or the application's default `8080`.
+readiness check, and runs the existing Go server entry point bound to
+`127.0.0.1`. It uses `SERVER_PORT` from `.env` or the application's default
+`8080`. The Docker backend keeps its existing all-interface container binding
+so Compose networking continues to work.
 
 The frontend launcher prints the Node.js and npm versions. It checks the
 installed dependency tree against `package.json` and `package-lock.json`; it
 runs `npm ci` in `frontend` only when dependencies are absent or inconsistent.
 It then runs the existing Vite development script without silently selecting
-a different port.
+a different port, bound to `127.0.0.1`. Vite startup output, warnings, and
+runtime/build errors remain visible in the terminal.
 
-- Frontend: `http://localhost:5173`
+- Frontend: `http://127.0.0.1:5173`
 - Backend: `http://127.0.0.1:8080` (or the configured `SERVER_PORT`)
 - Backend liveness: `http://127.0.0.1:8080/health`
 - Backend readiness: `http://127.0.0.1:8080/ready`

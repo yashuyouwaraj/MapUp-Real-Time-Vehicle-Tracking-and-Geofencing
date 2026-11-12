@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 
-$frontendDirectory = Join-Path $PSScriptRoot 'frontend'
+$frontendDirectory = $PSScriptRoot
 $packageFile = Join-Path $frontendDirectory 'package.json'
 $lockFile = Join-Path $frontendDirectory 'package-lock.json'
 $modulesDirectory = Join-Path $frontendDirectory 'node_modules'
@@ -134,9 +134,9 @@ finally {
 
 Push-Location $frontendDirectory
 try {
-    Write-Host 'Starting frontend at http://localhost:5173'
+    Write-Host 'Starting frontend at http://127.0.0.1:5173'
     Write-Host 'Press Ctrl+C to stop the frontend.'
-    & $npmCommand.Source run dev -- --strictPort
+    & $npmCommand.Source run dev -- --host 127.0.0.1 --strictPort
     if ($LASTEXITCODE -ne 0) {
         throw 'The frontend development server exited with an error.'
     }
