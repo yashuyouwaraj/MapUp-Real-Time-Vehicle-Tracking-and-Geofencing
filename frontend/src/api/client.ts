@@ -16,6 +16,7 @@ import type {
   VehicleListResponse,
   VehicleLocationResponse,
   ViolationHistoryResponse,
+  WebSocketTicketResponse,
 } from '../types/api'
 
 const maximumGetRetries = 2
@@ -95,6 +96,9 @@ export const api = {
       .then(({ data }) => data),
   logout: () =>
     apiClient.post<{ status: string; time_ns: string }>('/auth/logout').then(({ data }) => data),
+  websocketTicket: (publicKey: string) =>
+    apiClient.post<WebSocketTicketResponse>('/auth/ws-ticket', { public_key: publicKey })
+      .then(({ data }) => data),
   health: () => getOnce('/health', undefined, () =>
     apiClient.get<TimedResponse & { status: string; message: string }>('/health').then(({ data }) => data)),
   readiness: () => getOnce('/ready', undefined, () =>
@@ -137,6 +141,9 @@ export const api = {
 }
 
 export function websocketURL(): string {
+  const configuredWebSocketURL = import.meta.env.VITE_WEBSOCKET_URL
+  if (configuredWebSocketURL) return new URL(configuredWebSocketURL, window.location.origin).toString()
+
   const configured = import.meta.env.VITE_API_BASE_URL
   const target = new URL(
     configured && /^https?:\/\//i.test(configured) ? configured : window.location.origin,

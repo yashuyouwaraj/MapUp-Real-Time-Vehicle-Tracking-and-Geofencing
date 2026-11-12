@@ -26,40 +26,72 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
     let socket: WebSocket | null = null
     let reconnectTimer: number | undefined
 
-    const connect = () => {
+    const scheduleReconnect = async () => {
+      try {
+        const { authenticated } = await api.session()
+        if (!active) return
+        if (!authenticated) {
+          setStatus('disconnected')
+          window.dispatchEvent(new Event('mapup:unauthorized'))
+          return
+        }
+      } catch {
+        if (!active) return
+      }
+
+      if (!active) return
+      reconnectTimer = window.setTimeout(connect, reconnectDelay(attempt))
+      attempt += 1
+    }
+
+    const connect = async () => {
       if (!active) return
       setStatus(attempt === 0 ? 'connecting' : 'reconnecting')
-      socket = new WebSocket(websocketURL())
-      socket.onopen = () => {
-        attempt = 0
-        setStatus('connected')
-      }
-      socket.onmessage = (event) => {
-        try {
-          const alert = JSON.parse(String(event.data)) as LiveAlert
-          if (isLiveAlert(alert)) addAlert(alert)
-        } catch {
-          // Ignore malformed server messages; they cannot be rendered as alerts.
+      try {
+        const keyPair = await crypto.subtle.generateKey(
+          { name: 'ECDSA', namedCurve: 'P-256' },
+          false,
+          ['sign', 'verify'],
+        )
+        const publicKeyBytes = new Uint8Array(await crypto.subtle.exportKey('raw', keyPair.publicKey))
+        const publicKey = encodeBase64Url(publicKeyBytes)
+        const { ticket, challenge } = await api.websocketTicket(publicKey)
+        if (!active) return
+        const challengeBytes = decodeBase64Url(challenge)
+        const signature = new Uint8Array(await crypto.subtle.sign(
+          { name: 'ECDSA', hash: 'SHA-256' },
+          keyPair.privateKey,
+          challengeBytes,
+        ))
+        const currentSocket = new WebSocket(websocketURL(), [
+          'mapup-alerts-v1',
+          `mapup-ticket.${ticket}`,
+          `mapup-challenge.${challenge}`,
+          `mapup-proof.${encodeBase64Url(signature)}`,
+        ])
+        socket = currentSocket
+        currentSocket.onopen = () => {
+          attempt = 0
+          setStatus('connected')
         }
-      }
-      socket.onerror = () => socket?.close()
-      socket.onclose = () => {
+        currentSocket.onmessage = (event) => {
+          try {
+            const alert = JSON.parse(String(event.data)) as LiveAlert
+            if (isLiveAlert(alert)) addAlert(alert)
+          } catch {
+            // Ignore malformed server messages; they cannot be rendered as alerts.
+          }
+        }
+        currentSocket.onerror = () => currentSocket.close()
+        currentSocket.onclose = () => {
+          if (!active) return
+          setStatus('reconnecting')
+          void scheduleReconnect()
+        }
+      } catch {
         if (!active) return
         setStatus('reconnecting')
-        void api.session().then(({ authenticated }) => {
-          if (!active) return
-          if (!authenticated) {
-            setStatus('disconnected')
-            window.dispatchEvent(new Event('mapup:unauthorized'))
-            return
-          }
-          reconnectTimer = window.setTimeout(connect, reconnectDelay(attempt))
-          attempt += 1
-        }).catch(() => {
-          if (!active) return
-          reconnectTimer = window.setTimeout(connect, reconnectDelay(attempt))
-          attempt += 1
-        })
+        void scheduleReconnect()
       }
     }
 
@@ -96,4 +128,21 @@ function isLiveAlert(value: unknown): value is LiveAlert {
     typeof candidate.geofence.category === 'string' &&
     !!candidate.location && typeof candidate.location.latitude === 'number' &&
     typeof candidate.location.longitude === 'number'
+}
+
+function encodeBase64Url(bytes: Uint8Array): string {
+  let binary = ''
+  for (const byte of bytes) binary += String.fromCharCode(byte)
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+function decodeBase64Url(value: string): Uint8Array<ArrayBuffer> {
+  const base64 = value.replace(/-/g, '+').replace(/_/g, '/')
+  const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, '=')
+  const decoded = atob(padded)
+  const bytes = new Uint8Array(decoded.length)
+  for (let index = 0; index < decoded.length; index += 1) {
+    bytes[index] = decoded.charCodeAt(index)
+  }
+  return bytes
 }

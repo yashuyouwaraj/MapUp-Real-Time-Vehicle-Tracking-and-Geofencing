@@ -11,6 +11,32 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+function stubWebCrypto() {
+  let generation = 0
+  const subtle = {
+    generateKey: vi.fn(async () => {
+      generation += 1
+      return { privateKey: generation, publicKey: generation }
+    }),
+    exportKey: vi.fn(async (_format: string, key: number) =>
+      new Uint8Array(65).fill(key).buffer),
+    sign: vi.fn(async (_algorithm: unknown, key: number) =>
+      new Uint8Array(64).fill(key).buffer),
+  }
+  vi.stubGlobal('crypto', { subtle })
+  return subtle
+}
+
+function base64Url(bytes: Uint8Array): string {
+  let binary = ''
+  for (const byte of bytes) binary += String.fromCharCode(byte)
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+async function flushPromises() {
+  for (let index = 0; index < 10; index += 1) await Promise.resolve()
+}
+
 describe('reconnectDelay', () => {
   it('uses exponential delays capped at thirty seconds', () => {
     expect(reconnectDelay(0)).toBe(1000)
@@ -24,7 +50,14 @@ describe('reconnectDelay', () => {
 describe('WebSocketProvider', () => {
   it("does not open a socket for StrictMode's discarded effect", async () => {
     vi.useFakeTimers()
+    stubWebCrypto()
     const constructSocket = vi.fn()
+    const tickets = vi.spyOn(api, 'websocketTicket').mockResolvedValue({
+      ticket: 'ticket-one',
+      challenge: base64Url(new Uint8Array(32)),
+      expires_in: 45,
+      time_ns: '1',
+    })
 
     class MockWebSocket {
       onopen: (() => void) | null = null
@@ -33,8 +66,8 @@ describe('WebSocketProvider', () => {
       onclose: (() => void) | null = null
       close = vi.fn()
 
-      constructor(url: string) {
-        constructSocket(url)
+      constructor(url: string, protocols?: string | string[]) {
+        constructSocket(url, protocols)
       }
     }
 
@@ -54,15 +87,39 @@ describe('WebSocketProvider', () => {
     expect(constructSocket).not.toHaveBeenCalled()
     await act(async () => {
       vi.runOnlyPendingTimers()
+      await flushPromises()
     })
     expect(constructSocket).toHaveBeenCalledTimes(1)
+    expect(tickets).toHaveBeenCalledOnce()
+    expect(constructSocket).toHaveBeenCalledWith(
+      'ws://localhost:3000/ws/alerts',
+      [
+        'mapup-alerts-v1',
+        'mapup-ticket.ticket-one',
+        `mapup-challenge.${base64Url(new Uint8Array(32))}`,
+        `mapup-proof.${base64Url(new Uint8Array(64).fill(1))}`,
+      ],
+    )
+    expect(tickets).toHaveBeenCalledWith(base64Url(new Uint8Array(65).fill(1)))
   })
 
-  it('checks the cookie session before reconnecting after a socket closes', async () => {
+  it('checks the session and requests a fresh ticket before reconnecting', async () => {
     vi.useFakeTimers()
+    const subtle = stubWebCrypto()
     const sessions = vi.spyOn(api, 'session').mockResolvedValue({ authenticated: true, time_ns: '1' })
-    const sockets: Array<{ onopen: (() => void) | null; onclose: (() => void) | null }> = []
-
+    const tickets = vi.spyOn(api, 'websocketTicket')
+      .mockResolvedValueOnce({
+        ticket: 'ticket-one',
+        challenge: base64Url(new Uint8Array(32)),
+        expires_in: 45,
+        time_ns: '1',
+      })
+      .mockResolvedValueOnce({
+        ticket: 'ticket-two',
+        challenge: base64Url(new Uint8Array(32).fill(1)),
+        expires_in: 45,
+        time_ns: '2',
+      })
     class MockWebSocket {
       onopen: (() => void) | null = null
       onmessage: ((event: MessageEvent) => void) | null = null
@@ -70,10 +127,14 @@ describe('WebSocketProvider', () => {
       onclose: (() => void) | null = null
       close = vi.fn()
 
-      constructor() {
+      constructor(_url: string, protocols?: string | string[]) {
+        this.protocols = protocols
         sockets.push(this)
       }
+
+      protocols?: string | string[]
     }
+    const sockets: MockWebSocket[] = []
 
     vi.stubGlobal('WebSocket', MockWebSocket)
     render(
@@ -85,19 +146,89 @@ describe('WebSocketProvider', () => {
     )
     await act(async () => {
       vi.runOnlyPendingTimers()
+      await flushPromises()
     })
     expect(sockets).toHaveLength(1)
+    expect(sockets[0].protocols).toEqual([
+      'mapup-alerts-v1',
+      'mapup-ticket.ticket-one',
+      `mapup-challenge.${base64Url(new Uint8Array(32))}`,
+      `mapup-proof.${base64Url(new Uint8Array(64).fill(1))}`,
+    ])
 
     await act(async () => {
       sockets[0].onopen?.()
       sockets[0].onclose?.()
-      await Promise.resolve()
+      await flushPromises()
     })
     expect(sessions).toHaveBeenCalledOnce()
 
     await act(async () => {
       vi.advanceTimersByTime(reconnectDelay(0))
+      await flushPromises()
     })
     expect(sockets).toHaveLength(2)
+    expect(sockets[1].protocols).toEqual([
+      'mapup-alerts-v1',
+      'mapup-ticket.ticket-two',
+      `mapup-challenge.${base64Url(new Uint8Array(32).fill(1))}`,
+      `mapup-proof.${base64Url(new Uint8Array(64).fill(2))}`,
+    ])
+    expect(tickets).toHaveBeenCalledTimes(2)
+    expect(subtle.generateKey).toHaveBeenCalledTimes(2)
+    expect(tickets.mock.calls[0][0]).not.toBe(tickets.mock.calls[1][0])
+  })
+
+  it('disconnects and announces expiry instead of reconnecting without a session', async () => {
+    vi.useFakeTimers()
+    stubWebCrypto()
+    const sessions = vi.spyOn(api, 'session').mockResolvedValue({ authenticated: false, time_ns: '1' })
+    const tickets = vi.spyOn(api, 'websocketTicket').mockResolvedValue({
+      ticket: 'ticket-one',
+      challenge: base64Url(new Uint8Array(32)),
+      expires_in: 45,
+      time_ns: '1',
+    })
+    const dispatch = vi.spyOn(window, 'dispatchEvent')
+    class MockWebSocket {
+      onopen: (() => void) | null = null
+      onmessage: ((event: MessageEvent) => void) | null = null
+      onerror: (() => void) | null = null
+      onclose: (() => void) | null = null
+      close = vi.fn()
+
+      constructor() {
+        sockets.push(this)
+      }
+    }
+    const sockets: MockWebSocket[] = []
+
+    vi.stubGlobal('WebSocket', MockWebSocket)
+    render(
+      createElement(
+        AppDataProvider,
+        null,
+        createElement(WebSocketProvider, null, createElement('div')),
+      ),
+    )
+    await act(async () => {
+      vi.runOnlyPendingTimers()
+      await flushPromises()
+    })
+    expect(sockets).toHaveLength(1)
+
+    await act(async () => {
+      sockets[0].onclose?.()
+      await flushPromises()
+    })
+    expect(sessions).toHaveBeenCalledOnce()
+    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: 'mapup:unauthorized' }))
+
+    await act(async () => {
+      vi.advanceTimersByTime(reconnectDelay(0))
+      await flushPromises()
+    })
+    expect(sockets).toHaveLength(1)
+    expect(tickets).toHaveBeenCalledOnce()
   })
 })

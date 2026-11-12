@@ -52,8 +52,11 @@ Dependency versions are recorded in [backend/go.mod](./backend/go.mod) and
 
 ```mermaid
 flowchart LR
-    Browser["Browser: React and TypeScript"] -->|"REST /api/*; WebSocket /ws/*"| Proxy["Vite dev proxy or Nginx"]
-    Proxy -->|"HTTP REST; upgrade WebSocket"| API["Go API: Gin handlers"]
+    Browser["Browser: React and TypeScript"] -->|"Local REST /api/* and WS /ws/*"| LocalProxy["Vite dev proxy or Nginx"]
+    LocalProxy -->|"HTTP REST; WebSocket upgrade"| API["Go API: Gin handlers"]
+    Browser -->|"Production REST /api/* with session cookie"| Vercel["Vercel static host and API rewrite"]
+    Vercel -->|"HTTP via trusted proxy header"| API
+    Browser -->|"Production WSS with one-use ticket"| API
     API --> Services["Application services and validation"]
     Services --> Repos["pgx repositories"]
     Repos --> DB[("PostgreSQL and PostGIS")]
@@ -207,7 +210,7 @@ not be `mapup_app`: PostgreSQL's initdb bootstrap role is an immutable
 superuser and database owner. The legacy `POSTGRES_USER` setting in `.env` is
 ignored by Compose; set `POSTGRES_ADMIN_USER` instead. The example URLs
 interpolate `POSTGRES_APP_PASSWORD` to keep runtime credentials aligned. A
-fresh volume automatically runs PostGIS, the three ordered migrations, the
+fresh volume automatically runs PostGIS, the four ordered migrations, the
 restricted role/grants, and secure password setup; subsequent startups skip
 all initialization scripts and do not rotate credentials. The backend
 connects to `postgres:5432` inside Compose. PostgreSQL is published only on
@@ -264,15 +267,18 @@ REST paths with `/api` when calling through that proxy (for example,
 `/api`.
 
 `POST /auth/login`, `GET /auth/session`, and `POST /auth/logout` are public
-authentication routes. Health and readiness routes are public. Every
-business REST endpoint and `/ws/alerts` requires the session cookie. All REST
-responses, including errors, contain a string-valued `time_ns` field.
+authentication routes. `POST /auth/ws-ticket` requires an active session.
+Health and readiness routes are public. Every business REST endpoint requires
+the session cookie. The current frontend uses proof-of-possession tickets for
+`/ws/alerts`; the backend retains cookie authentication as a local fallback.
+All REST responses, including errors, contain a string-valued `time_ns` field.
 
 | Method | Path | Authentication | Description |
 | --- | --- | --- | --- |
 | `POST` | `/auth/login` | Public | Validate configured operator credentials and set the session cookie. |
 | `GET` | `/auth/session` | Public | Report whether the request has a valid session. |
-| `POST` | `/auth/logout` | Public | Clear the session cookie. |
+| `POST` | `/auth/logout` | Public | Revoke the current session, its unused tickets, and its active WebSocket connections; clear the cookie. |
+| `POST` | `/auth/ws-ticket` | Required | Issue a short-lived ticket and challenge bound to the session and supplied P-256 public key. |
 | `POST` | `/geofences` | Required | Create a validated polygon geofence. |
 | `GET` | `/geofences` | Required | List geofences; optional `category` filter. |
 | `POST` | `/vehicles` | Required | Register a vehicle. |
@@ -406,16 +412,21 @@ date filters but no event-type filter.
 The WebSocket alert payload contains `event_id`, `event_type`, `timestamp`,
 `vehicle` (`vehicle_id`, `vehicle_number`, `driver_name`), `geofence`
 (`geofence_id`, `geofence_name`, `category`), and `location` (`latitude`,
-`longitude`). The browser sends the session cookie during the same-origin
-WebSocket handshake and reconnects when the connection closes.
+`longitude`). In the Vercel/Render deployment, REST uses the same-origin
+`/api` rewrite and direct WSS uses a short-lived, single-use ticket obtained
+through the authenticated API. Local development can still authenticate
+WebSockets with the session cookie through the backend's compatibility
+fallback; the current frontend uses proof-of-possession tickets in both
+development and production.
 
 For login and authenticated API smoke-check commands, see
 [Authentication/API smoke checks in SETUP.md](./SETUP.md#authenticationapi-smoke-checks).
 
 ## Database design
 
-The numbered migrations enable PostGIS and create the application schema.
-Migrations are administrative operations; the backend uses a restricted
+The numbered migrations enable PostGIS, create the application schema, and
+add persistent authentication sessions. Migrations are administrative
+operations; the backend uses a restricted
 runtime role. `geofences.polygon` is an SRID 4326 PostGIS polygon with a GiST
 index, and the schema also indexes categories, vehicle location history,
 membership lookups, and event-history lookups.
@@ -525,17 +536,41 @@ intend to submit.
   `AUTH_COOKIE_SECURE` from its environment. `AUTH_SECRET` must be at least
   32 bytes. Login sets an eight-hour HMAC-SHA256 signed expiry cookie named
   `mapup_session`; it is `HttpOnly`, `SameSite=Strict`, and `Secure` is
-  configurable. The cookie is a custom signed token, not a JWT.
+  configurable. The cookie is a custom signed token, not a JWT. The backend
+  stores only the SHA-256 token fingerprint, creation/expiry timestamps, and
+  revocation timestamp in `auth_sessions`; database failures fail closed.
+- Logout persistently revokes the session, so replayed cookies remain rejected
+  after a backend restart. Expired session records are cleaned at startup and
+  periodically. Migration `004_auth_sessions.sql` must be applied by an
+  administrative database role before deploying the session-aware backend;
+  the restricted runtime role receives only SELECT/INSERT and execution of
+  narrowly scoped revoke/cleanup functions.
 - This is a single configured operator account, not a multi-user identity or
   role system. Credentials and signing secrets must be supplied by local
   environment configuration or a deployment secret store; no real secret
   belongs in Git.
-- Health and readiness are public. Business REST routes and the WebSocket
-  route require a valid session. Unsafe requests also receive origin/referrer
-  checks when browser metadata is present.
-- Logout clears the browser cookie but does not revoke a copied token before
-  its expiry. Existing WebSocket connections are authenticated at handshake
-  and are not revalidated on logout or expiry. Login has no dedicated
+- Health and readiness are public. Production REST traffic must pass through
+  the Vercel proxy, whose request-time secret, exact frontend Origin, and
+  expected Render host are validated by the backend. The direct WebSocket
+  handshake requires a single-use ticket bound to the issuing session and an
+  exact allowlisted Origin; local development retains session-cookie fallback.
+  Authenticated responses are marked `private, no-store`.
+- WebSocket ticket requests require an authenticated session and an ephemeral
+  browser-generated P-256 key pair. The browser sends the uncompressed public
+  key (base64url) and retains the non-extractable private key only in memory.
+  The backend returns a random, single-use ticket and challenge with
+  `Cache-Control: no-store`; it stores ticket/challenge hashes, the public key,
+  the issuing session fingerprint, and expiry in process memory. The browser
+  signs the 32 challenge bytes using ECDSA P-256 with SHA-256; the signature is
+  base64url-encoded IEEE P1363 `r || s` (64 bytes) and sent with the ticket and
+  challenge as WebSocket subprotocols. The backend verifies proof before
+  atomically consuming the ticket. New keys and tickets are created for every
+  reconnect. Logout revokes outstanding tickets and closes active sockets;
+  sockets also close at session expiry.
+- Ticket storage, WebSocket fan-out, and live socket revocation remain
+  process-local and require a single backend instance. Persistent REST session
+  revocation survives restarts, but horizontal scaling requires shared ticket
+  storage and cross-instance socket/event coordination. Login has no dedicated
   rate-limit. The configured password is held as a SHA-256 digest in memory
   for constant-time comparison; it is not a salted, deliberately slow
   password hash such as bcrypt or Argon2.
@@ -591,10 +626,11 @@ The backend Docker image is publicly available on Docker Hub.
 docker pull yashuyouwaraj/mapup-geofencing-backend:v1.0.0
 ```
 
-Before hosting, configure secrets through the platform, terminate TLS at a
-trusted proxy, set `AUTH_COOKIE_SECURE=true`, route same-origin `/api` and
-`/ws` traffic correctly, and use a private database network with verified TLS
-for remote PostgreSQL. Do not expose the backend or use HTTP publicly.
+Before hosting, configure secrets through the platform, set
+`AUTH_COOKIE_SECURE=true`, and follow the Vercel/Render proxy and WebSocket
+ticket configuration in [SETUP.md](./SETUP.md#vercel-frontend-with-render-backend).
+Use verified TLS for remote PostgreSQL and do not expose an HTTP deployment
+publicly.
 
 The assignment also requires a private GitHub repository, nine specified
 collaborators, image publication, backend and frontend deployments, and Google

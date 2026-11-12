@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
+	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/auth"
 )
 
 const testPayload = `{"event_id":"evt_999","event_type":"entry","timestamp":"2025-01-15T10:35:00Z","vehicle":{"vehicle_id":"veh_456","vehicle_number":"KA-01-AB-1234","driver_name":"John Doe"},"geofence":{"geofence_id":"geo_123","geofence_name":"Downtown Delivery Zone","category":"delivery_zone"},"location":{"latitude":37.7849,"longitude":-122.4194}}`
@@ -220,6 +221,52 @@ func TestWebsocketDisconnectIsCleanedUp(t *testing.T) {
 	waitForClientCount(t, hub, 0)
 }
 
+func TestAuthenticatedWebsocketClosesWhenSessionIsRevoked(t *testing.T) {
+	session := auth.Session{
+		Fingerprint: [32]byte{1},
+		ExpiresAt:   time.Now().Add(time.Hour),
+	}
+	hub := testHub()
+	server := startSessionWebsocketServer(t, hub, session)
+	conn := connectWebsocket(t, server)
+	waitForClientCount(t, hub, 1)
+
+	hub.RevokeSession(session)
+	_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+	if _, _, err := conn.ReadMessage(); err == nil {
+		t.Fatal("websocket remained open after session revocation")
+	}
+	waitForClientCount(t, hub, 0)
+
+	url := "ws" + strings.TrimPrefix(server.URL, "http") + "/ws/alerts"
+	connection, _, err := websocket.DefaultDialer.Dial(url, nil)
+	if err == nil {
+		_ = connection.SetReadDeadline(time.Now().Add(time.Second))
+		if _, _, err := connection.ReadMessage(); err == nil {
+			_ = connection.Close()
+			t.Fatal("revoked session kept a new websocket open")
+		}
+	}
+}
+
+func TestAuthenticatedWebsocketClosesWhenSessionExpires(t *testing.T) {
+	session := auth.Session{
+		Fingerprint: [32]byte{2},
+		ExpiresAt:   time.Now().Add(100 * time.Millisecond),
+	}
+	hub := testHub()
+	server := startSessionWebsocketServer(t, hub, session)
+	conn := connectWebsocket(t, server)
+	waitForClientCount(t, hub, 1)
+
+	_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+	if _, _, err := conn.ReadMessage(); err == nil {
+		t.Fatal("websocket remained open after session expiry")
+	}
+	waitForClientCount(t, hub, 0)
+	_ = conn.Close()
+}
+
 func TestHubShutdownClosesActiveConnections(t *testing.T) {
 	hub := testHub()
 	server := startWebsocketServer(t, hub)
@@ -236,6 +283,25 @@ func TestHubShutdownClosesActiveConnections(t *testing.T) {
 		t.Fatal("expected websocket close after hub shutdown")
 	}
 	waitForClientCount(t, hub, 0)
+}
+
+func startSessionWebsocketServer(t *testing.T, hub *Hub, session auth.Session) *httptest.Server {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.GET("/ws/alerts", hub.AuthenticatedHandler(AccessControl{
+		SessionInfo: func(*http.Request) (auth.Session, bool, error) {
+			return session, true, nil
+		},
+	}))
+	server := httptest.NewServer(router)
+	t.Cleanup(func() {
+		server.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = hub.Shutdown(ctx)
+	})
+	return server
 }
 
 func TestSlowClientDoesNotBlockHealthyClientAndRemainsRetryable(t *testing.T) {

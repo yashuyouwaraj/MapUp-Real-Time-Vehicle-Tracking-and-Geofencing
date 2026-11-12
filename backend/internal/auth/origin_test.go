@@ -105,10 +105,7 @@ func TestOriginCheckMiddlewareDoesNotBlockSafeMethods(t *testing.T) {
 
 func TestProtectedRequestsRejectForeignOriginBeforeHandler(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	authenticator, err := New("operator", "unit-test-password", []byte("unit-test-signing-key-that-is-at-least-32-bytes"), false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	authenticator, _ := newTestAuthenticator(t, false)
 	router := gin.New()
 	router.Use(OriginCheckMiddleware())
 	router.POST("/auth/login", authenticator.Login)
@@ -120,4 +117,84 @@ func TestProtectedRequestsRejectForeignOriginBeforeHandler(t *testing.T) {
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
 	assertStatusAndTimeNS(t, response, http.StatusForbidden)
+}
+
+func TestOriginCheckMiddlewareRequiresTrustedProxyForFrontendOrigin(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	policy := OriginPolicy{
+		AllowedOrigins: []string{"https://mapup.vercel.app"},
+		ExpectedHost:   "mapup-backend.onrender.com",
+		ProxySecret:    "0123456789abcdef0123456789abcdef",
+	}
+	router := gin.New()
+	router.Use(OriginCheckMiddleware(policy))
+	router.POST("/mutation", func(c *gin.Context) {
+		c.Status(http.StatusNoContent)
+	})
+	router.GET("/business", func(c *gin.Context) {
+		c.Status(http.StatusNoContent)
+	})
+	router.GET("/health", func(c *gin.Context) {
+		c.Status(http.StatusNoContent)
+	})
+
+	t.Run("trusted proxy and exact origin", func(t *testing.T) {
+		request := httptest.NewRequest(http.MethodPost, "https://mapup-backend.onrender.com/mutation", nil)
+		request.Header.Set("Origin", "https://mapup.vercel.app")
+		request.Header.Set(trustedProxySecretHeader, policy.ProxySecret)
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		if response.Code != http.StatusNoContent {
+			t.Fatalf("status = %d, want %d", response.Code, http.StatusNoContent)
+		}
+	})
+
+	for _, test := range []struct {
+		name      string
+		host      string
+		origin    string
+		secret    string
+		forwarded string
+	}{
+		{name: "missing proxy secret", host: policy.ExpectedHost, origin: "https://mapup.vercel.app"},
+		{name: "wrong proxy secret", host: policy.ExpectedHost, origin: "https://mapup.vercel.app", secret: "wrong"},
+		{name: "foreign origin", host: policy.ExpectedHost, origin: "https://attacker.example", secret: policy.ProxySecret},
+		{name: "unexpected backend host", host: "other.onrender.com", origin: "https://mapup.vercel.app", secret: policy.ProxySecret},
+		{name: "forwarded headers do not establish trust", host: policy.ExpectedHost, origin: "https://mapup.vercel.app", forwarded: "mapup.vercel.app"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodPost, "https://"+test.host+"/mutation", nil)
+			request.Header.Set("Origin", test.origin)
+			if test.secret != "" {
+				request.Header.Set(trustedProxySecretHeader, test.secret)
+			}
+			if test.forwarded != "" {
+				request.Header.Set("X-Forwarded-Host", test.forwarded)
+				request.Header.Set("X-Forwarded-Proto", "https")
+			}
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, request)
+			if response.Code != http.StatusForbidden {
+				t.Fatalf("status = %d, want %d", response.Code, http.StatusForbidden)
+			}
+		})
+	}
+
+	t.Run("proxy secret required for reads too", func(t *testing.T) {
+		request := httptest.NewRequest(http.MethodGet, "https://"+policy.ExpectedHost+"/business", nil)
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		if response.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, want %d", response.Code, http.StatusForbidden)
+		}
+	})
+
+	t.Run("health probe remains public", func(t *testing.T) {
+		request := httptest.NewRequest(http.MethodGet, "https://"+policy.ExpectedHost+"/health", nil)
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		if response.Code != http.StatusNoContent {
+			t.Fatalf("status = %d, want %d", response.Code, http.StatusNoContent)
+		}
+	})
 }

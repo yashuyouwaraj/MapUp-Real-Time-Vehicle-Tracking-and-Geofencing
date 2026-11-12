@@ -18,14 +18,21 @@ By default, Vite proxies `/api/*` to `http://127.0.0.1:8080/*` and `/ws/*` to th
 
 ## Configuration
 
-- `VITE_API_BASE_URL`: REST API base URL. Defaults to `/api`, which is rewritten by the development proxy. For a deployed frontend, configure same-origin routing for `/api` and `/ws/alerts`, or set this to the backend's absolute API origin.
+- `VITE_API_BASE_URL`: REST API base URL. Defaults to `/api`, which is rewritten by the development proxy and Vercel deployment config.
+- `VITE_WEBSOCKET_URL`: Optional WebSocket URL. Set to `wss://<backend-host>/ws/alerts` for a separate production backend; defaults to same-origin `/ws/alerts` for local development.
 - `VITE_DEV_PROXY_TARGET`: backend origin used by Vite's development proxy. Defaults to `http://127.0.0.1:8080`.
 
 The login flow stores no credential or token in browser storage. The Go API
-sets an HttpOnly, SameSite session cookie, which the browser sends with
-same-origin REST and WebSocket connections. Production must route `/api` and
-`/ws/alerts` through the same origin; the backend intentionally does not enable
-cross-origin REST requests.
+sets an HttpOnly, SameSite session cookie. Same-origin REST calls use `/api`;
+for Vercel + Render, `/api` is proxied to Render while WebSockets connect
+directly to Render over WSS. Before each WebSocket connection or reconnect, the
+browser creates a temporary P-256 key pair, obtains a short-lived ticket and
+challenge through authenticated REST, signs the challenge with the in-memory
+private key, and sends proof in WebSocket subprotocols. No session cookie or
+ticket is placed in the WebSocket URL. Local development continues to use the
+Vite/Nginx WebSocket proxy. The backend retains cookie authentication as a
+local compatibility fallback; the current frontend uses tickets in both
+development and production.
 
 The frontend marks the API online only when `GET /ready` succeeds. Transient
 REST GET failures are retried twice with increasing delays; readiness checks

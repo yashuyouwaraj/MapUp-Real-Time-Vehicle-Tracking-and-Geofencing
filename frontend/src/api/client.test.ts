@@ -5,6 +5,7 @@ import { api, apiBaseURL, apiClient, websocketURL } from './client'
 
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.unstubAllEnvs()
 })
 
 describe('API URL configuration', () => {
@@ -12,6 +13,36 @@ describe('API URL configuration', () => {
     expect(apiBaseURL).toBe('/api')
     expect(websocketURL()).toBe('ws://localhost:3000/ws/alerts')
     expect(apiClient.defaults.withCredentials).toBe(true)
+  })
+
+  it('uses the configured direct WebSocket endpoint independently of the REST proxy', () => {
+    vi.stubEnv('VITE_WEBSOCKET_URL', 'wss://mapup-backend-nr59.onrender.com/ws/alerts')
+
+    expect(apiBaseURL).toBe('/api')
+    expect(websocketURL()).toBe('wss://mapup-backend-nr59.onrender.com/ws/alerts')
+  })
+
+  it('requests a fresh WebSocket ticket through the authenticated REST client', async () => {
+    const request = vi.spyOn(apiClient, 'post').mockResolvedValue({
+      data: {
+        ticket: 'one-use-ticket',
+        challenge: 'challenge',
+        expires_in: 45,
+        time_ns: '1',
+      },
+      status: 200,
+      statusText: 'OK',
+      headers: new AxiosHeaders(),
+      config: { headers: new AxiosHeaders() },
+    })
+
+    await expect(api.websocketTicket('public-key')).resolves.toEqual({
+      ticket: 'one-use-ticket',
+      challenge: 'challenge',
+      expires_in: 45,
+      time_ns: '1',
+    })
+    expect(request).toHaveBeenCalledWith('/auth/ws-ticket', { public_key: 'public-key' })
   })
 
   it('retries transient GET failures and returns the successful response', async () => {

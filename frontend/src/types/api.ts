@@ -4,6 +4,12 @@ export interface TimedResponse {
   time_ns: string
 }
 
+export interface WebSocketTicketResponse extends TimedResponse {
+  ticket: string
+  challenge: string
+  expires_in: number
+}
+
 export interface ApiErrorResponse extends TimedResponse {
   message: string
 }

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -18,6 +19,10 @@ func setValidEnvironment(t *testing.T) {
 	t.Setenv("AUTH_PASSWORD", "test-password")
 	t.Setenv("AUTH_SECRET", "test-signing-key-that-is-at-least-32-bytes")
 	t.Setenv("AUTH_COOKIE_SECURE", "")
+	t.Setenv("ALLOWED_FRONTEND_ORIGINS", "")
+	t.Setenv("EXPECTED_RENDER_HOST", "")
+	t.Setenv("VERCEL_PROXY_SECRET", "")
+	t.Setenv("WS_TICKET_TTL", "")
 	t.Setenv("DATABASE_CONNECT_TIMEOUT", "")
 	t.Setenv("REQUEST_TIMEOUT", "")
 	t.Setenv("LOCATION_RATE_LIMIT_MAX", "")
@@ -193,5 +198,55 @@ func TestLoadRejectsNonPositiveOrInvalidTimeouts(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestLoadWebSocketProxyConfiguration(t *testing.T) {
+	setValidEnvironment(t)
+	t.Setenv("ALLOWED_FRONTEND_ORIGINS", "https://mapup.vercel.app, https://fleet.example.com")
+	t.Setenv("EXPECTED_RENDER_HOST", "mapup-backend-nr59.onrender.com")
+	t.Setenv("VERCEL_PROXY_SECRET", strings.Repeat("x", 32))
+	t.Setenv("WS_TICKET_TTL", "45s")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.AllowedFrontendOrigins) != 2 ||
+		cfg.AllowedFrontendOrigins[0] != "https://mapup.vercel.app" ||
+		cfg.ExpectedRenderHost != "mapup-backend-nr59.onrender.com" ||
+		cfg.WebSocketTicketTTL != 45*time.Second {
+		t.Fatal("proxy configuration did not retain the expected public settings")
+	}
+}
+
+func TestLoadRejectsInvalidWebSocketProxyConfiguration(t *testing.T) {
+	tests := []struct {
+		name      string
+		origins   string
+		host      string
+		secret    string
+		ticketTTL string
+	}{
+		{name: "missing proxy secret", origins: "https://mapup.vercel.app", host: "mapup-backend.onrender.com"},
+		{name: "wildcard origin", origins: "https://*.vercel.app", host: "mapup-backend.onrender.com", secret: strings.Repeat("x", 32)},
+		{name: "origin path", origins: "https://mapup.vercel.app/path", host: "mapup-backend.onrender.com", secret: strings.Repeat("x", 32)},
+		{name: "insecure non-local origin", origins: "http://mapup.example.com", host: "mapup-backend.onrender.com", secret: strings.Repeat("x", 32)},
+		{name: "host with scheme", origins: "https://mapup.vercel.app", host: "https://mapup-backend.onrender.com", secret: strings.Repeat("x", 32)},
+		{name: "short secret", origins: "https://mapup.vercel.app", host: "mapup-backend.onrender.com", secret: "short"},
+		{name: "ticket lifetime too short", ticketTTL: "29s"},
+		{name: "ticket lifetime too long", ticketTTL: "61s"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			setValidEnvironment(t)
+			t.Setenv("ALLOWED_FRONTEND_ORIGINS", test.origins)
+			t.Setenv("EXPECTED_RENDER_HOST", test.host)
+			t.Setenv("VERCEL_PROXY_SECRET", test.secret)
+			t.Setenv("WS_TICKET_TTL", test.ticketTTL)
+			if _, err := Load(); err == nil {
+				t.Fatal("expected invalid WebSocket proxy configuration to be rejected")
+			}
+		})
 	}
 }

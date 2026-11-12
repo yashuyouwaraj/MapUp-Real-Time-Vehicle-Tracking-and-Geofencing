@@ -44,16 +44,6 @@ func run(logger *slog.Logger) error {
 	}
 
 	gin.SetMode(cfg.GinMode)
-	authenticator, err := auth.New(
-		cfg.AuthUsername,
-		cfg.AuthPassword,
-		cfg.AuthSigningKey,
-		cfg.AuthCookieSecure,
-	)
-	if err != nil {
-		return fmt.Errorf("configure authentication: %w", err)
-	}
-
 	startupCtx, cancelStartup := context.WithTimeout(context.Background(), 5*time.Second)
 	pool, err := database.NewPool(startupCtx, cfg.DatabaseURL, cfg.DatabaseConnectTimeout)
 	cancelStartup()
@@ -62,12 +52,44 @@ func run(logger *slog.Logger) error {
 	}
 	defer pool.Close()
 
-	router := newRouter(logger, cfg.RequestTimeout)
+	sessionRepository := repository.NewSessionRepository(pool)
+	sessionCheckCtx, cancelSessionCheck := context.WithTimeout(context.Background(), 5*time.Second)
+	err = sessionRepository.CheckSchema(sessionCheckCtx)
+	cancelSessionCheck()
+	if err != nil {
+		return fmt.Errorf("check authentication session schema: %w", err)
+	}
+	authenticator, err := auth.New(
+		cfg.AuthUsername,
+		cfg.AuthPassword,
+		cfg.AuthSigningKey,
+		cfg.AuthCookieSecure,
+		sessionRepository,
+	)
+	if err != nil {
+		return fmt.Errorf("configure authentication: %w", err)
+	}
+	ticketStore, err := auth.NewWebSocketTicketStore(cfg.WebSocketTicketTTL)
+	if err != nil {
+		return fmt.Errorf("configure WebSocket tickets: %w", err)
+	}
+
+	originPolicy := auth.OriginPolicy{
+		AllowedOrigins: cfg.AllowedFrontendOrigins,
+		ExpectedHost:   cfg.ExpectedRenderHost,
+		ProxySecret:    cfg.VercelProxySecret,
+	}
+	router := newRouter(logger, cfg.RequestTimeout, originPolicy)
+	hub := websockethub.NewHub(logger)
 	router.GET("/health", handlers.Health)
 	router.GET("/ready", handlers.Readiness(pool))
 	router.POST("/auth/login", authenticator.Login)
 	router.GET("/auth/session", authenticator.Session)
-	router.POST("/auth/logout", authenticator.Logout)
+	router.POST("/auth/logout", authenticator.LogoutHandler(func(session auth.Session) {
+		ticketStore.RevokeSession(session)
+		hub.RevokeSession(session)
+	}))
+	router.POST("/auth/ws-ticket", authenticator.Middleware(), authenticator.WebSocketTicketHandler(ticketStore))
 	business := router.Group("")
 	business.Use(authenticator.Middleware())
 	geofenceRepository := repository.NewGeofenceRepository(pool)
@@ -87,7 +109,6 @@ func run(logger *slog.Logger) error {
 	business.GET("/alerts", alertHandler.List)
 	business.GET("/alerts/history", alertHandler.History)
 	business.PATCH("/alerts/:alert_id/status", alertHandler.UpdateStatus)
-	hub := websockethub.NewHub(logger)
 	dispatcher := alert.NewDispatcher(alertRepository, hub, logger, time.Second)
 	dispatcherCtx, cancelDispatcher := context.WithCancel(context.Background())
 	dispatcherDone := make(chan struct{})
@@ -95,9 +116,30 @@ func run(logger *slog.Logger) error {
 		defer close(dispatcherDone)
 		dispatcher.Run(dispatcherCtx)
 	}()
+	sessionCleanupCtx, cancelSessionCleanup := context.WithCancel(context.Background())
+	sessionCleanupDone := make(chan struct{})
+	go func() {
+		defer close(sessionCleanupDone)
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-sessionCleanupCtx.Done():
+				return
+			case <-ticker.C:
+				cleanupCtx, cancel := context.WithTimeout(sessionCleanupCtx, 5*time.Second)
+				if err := sessionRepository.CleanupExpired(cleanupCtx); err != nil {
+					logger.Error("clean expired authentication sessions", "error", err)
+				}
+				cancel()
+			}
+		}
+	}()
 	defer func() {
 		cancelDispatcher()
 		<-dispatcherDone
+		cancelSessionCleanup()
+		<-sessionCleanupDone
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := hub.Shutdown(shutdownCtx); err != nil {
@@ -109,7 +151,13 @@ func run(logger *slog.Logger) error {
 	locationLimiter := ratelimit.NewWindowLimiter(cfg.LocationRateLimitMax, cfg.LocationRateLimitWindow)
 	business.POST("/vehicles/location", handlers.LocationRateLimit(locationLimiter), locationHandler.Update)
 	business.GET("/vehicles/location/:vehicle_id", locationHandler.Get)
-	business.GET("/ws/alerts", hub.Handler)
+	router.GET("/ws/alerts", hub.AuthenticatedHandler(websockethub.AccessControl{
+		Tickets:            ticketStore,
+		SessionInfo:        authenticator.SessionInfo,
+		AllowedOrigins:     cfg.AllowedFrontendOrigins,
+		ExpectedRenderHost: cfg.ExpectedRenderHost,
+		RequireTickets:     len(cfg.AllowedFrontendOrigins) > 0,
+	}))
 	violationRepository := repository.NewViolationRepository(pool)
 	violationService := violation.NewService(violationRepository)
 	violationHandler := handlers.NewViolationHandler(violationService, logger)
@@ -165,10 +213,11 @@ func run(logger *slog.Logger) error {
 	}
 }
 
-func newRouter(logger *slog.Logger, requestTimeout time.Duration) *gin.Engine {
+func newRouter(logger *slog.Logger, requestTimeout time.Duration, originPolicies ...auth.OriginPolicy) *gin.Engine {
 	router := gin.New()
 	router.HandleMethodNotAllowed = true
 	router.Use(
+		noStoreResponses(),
 		gin.CustomRecoveryWithWriter(io.Discard, func(c *gin.Context, recovered any) {
 			logger.Error(
 				"recovered from HTTP handler panic",
@@ -187,7 +236,7 @@ func newRouter(logger *slog.Logger, requestTimeout time.Duration) *gin.Engine {
 		}),
 		gin.Logger(),
 		requestContextMiddleware(requestTimeout),
-		auth.OriginCheckMiddleware(),
+		auth.OriginCheckMiddleware(originPolicies...),
 	)
 	router.NoRoute(func(c *gin.Context) {
 		handlers.WriteAPIError(c, http.StatusNotFound, "not found", requestStartedAt(c))
@@ -196,6 +245,13 @@ func newRouter(logger *slog.Logger, requestTimeout time.Duration) *gin.Engine {
 		handlers.WriteAPIError(c, http.StatusMethodNotAllowed, "method not allowed", requestStartedAt(c))
 	})
 	return router
+}
+
+func noStoreResponses() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Cache-Control", "private, no-store")
+		c.Next()
+	}
 }
 
 func requestContextMiddleware(requestTimeout time.Duration) gin.HandlerFunc {

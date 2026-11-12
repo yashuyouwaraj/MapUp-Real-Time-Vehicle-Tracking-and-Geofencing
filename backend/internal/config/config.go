@@ -2,8 +2,11 @@ package config
 
 import (
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -18,6 +21,10 @@ type Config struct {
 	AuthPassword            string
 	AuthSigningKey          []byte
 	AuthCookieSecure        bool
+	AllowedFrontendOrigins  []string
+	ExpectedRenderHost      string
+	VercelProxySecret       string
+	WebSocketTicketTTL      time.Duration
 	DatabaseConnectTimeout  time.Duration
 	RequestTimeout          time.Duration
 	LocationRateLimitMax    int
@@ -60,6 +67,23 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("AUTH_COOKIE_SECURE must be true or false")
 	}
 
+	cfg.AllowedFrontendOrigins, err = originsFromEnv(os.Getenv("ALLOWED_FRONTEND_ORIGINS"))
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.ExpectedRenderHost = strings.TrimSpace(os.Getenv("EXPECTED_RENDER_HOST"))
+	cfg.VercelProxySecret = os.Getenv("VERCEL_PROXY_SECRET")
+	if err := validateProxyConfiguration(cfg); err != nil {
+		return Config{}, err
+	}
+	cfg.WebSocketTicketTTL, err = durationFromEnv("WS_TICKET_TTL", 45*time.Second)
+	if err != nil {
+		return Config{}, err
+	}
+	if cfg.WebSocketTicketTTL < 30*time.Second || cfg.WebSocketTicketTTL > 60*time.Second {
+		return Config{}, fmt.Errorf("WS_TICKET_TTL must be between 30s and 60s")
+	}
+
 	cfg.DatabaseConnectTimeout, err = durationFromEnv("DATABASE_CONNECT_TIMEOUT", 5*time.Second)
 	if err != nil {
 		return Config{}, err
@@ -88,6 +112,60 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("GIN_MODE must be debug, release, or test")
 	}
 	return cfg, nil
+}
+
+func originsFromEnv(value string) ([]string, error) {
+	if strings.TrimSpace(value) == "" {
+		return nil, nil
+	}
+	origins := strings.Split(value, ",")
+	normalized := make([]string, 0, len(origins))
+	seen := make(map[string]struct{}, len(origins))
+	for _, origin := range origins {
+		origin = strings.TrimSpace(origin)
+		parsed, err := url.Parse(origin)
+		if err != nil || parsed.User != nil || parsed.Opaque != "" || parsed.Host == "" ||
+			strings.Contains(parsed.Host, "*") || parsed.Path != "" || parsed.RawQuery != "" ||
+			parsed.Fragment != "" || (parsed.Scheme != "https" && parsed.Scheme != "http") {
+			return nil, fmt.Errorf("ALLOWED_FRONTEND_ORIGINS must contain exact HTTP(S) origins")
+		}
+		if parsed.Scheme == "http" && !isLoopbackHost(parsed.Hostname()) {
+			return nil, fmt.Errorf("ALLOWED_FRONTEND_ORIGINS may use HTTP only for localhost")
+		}
+		value := strings.ToLower(parsed.Scheme) + "://" + strings.ToLower(parsed.Host)
+		if _, exists := seen[value]; exists {
+			return nil, fmt.Errorf("ALLOWED_FRONTEND_ORIGINS must not contain duplicates")
+		}
+		seen[value] = struct{}{}
+		normalized = append(normalized, value)
+	}
+	return normalized, nil
+}
+
+func validateProxyConfiguration(cfg Config) error {
+	configured := cfg.VercelProxySecret != "" || cfg.ExpectedRenderHost != "" || len(cfg.AllowedFrontendOrigins) > 0
+	if !configured {
+		return nil
+	}
+	if len(cfg.AllowedFrontendOrigins) == 0 || cfg.ExpectedRenderHost == "" || len(cfg.VercelProxySecret) < 32 {
+		return fmt.Errorf("ALLOWED_FRONTEND_ORIGINS, EXPECTED_RENDER_HOST, and a 32-byte VERCEL_PROXY_SECRET must be configured together")
+	}
+	parsed, err := url.Parse("https://" + cfg.ExpectedRenderHost)
+	if err != nil || parsed.User != nil || parsed.Opaque != "" || parsed.Host == "" ||
+		parsed.Hostname() == "" || strings.Contains(parsed.Host, "*") || parsed.Port() != "" ||
+		parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" ||
+		!strings.EqualFold(parsed.Host, cfg.ExpectedRenderHost) {
+		return fmt.Errorf("EXPECTED_RENDER_HOST must be a hostname without a scheme or port")
+	}
+	return nil
+}
+
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func positiveIntFromEnv(key string, fallback int) (int, error) {

@@ -40,3 +40,17 @@ GRANT SELECT, INSERT, UPDATE ON TABLE
     public.vehicle_geofence_states,
     public.alerts
 TO mapup_app;
+
+DO $$
+BEGIN
+    IF to_regclass('public.auth_sessions') IS NOT NULL THEN
+        EXECUTE 'GRANT SELECT, INSERT ON TABLE public.auth_sessions TO mapup_app';
+    END IF;
+    IF to_regprocedure('public.revoke_auth_session(bytea)') IS NOT NULL THEN
+        EXECUTE 'GRANT EXECUTE ON FUNCTION public.revoke_auth_session(bytea) TO mapup_app';
+    END IF;
+    IF to_regprocedure('public.cleanup_expired_auth_sessions()') IS NOT NULL THEN
+        EXECUTE 'GRANT EXECUTE ON FUNCTION public.cleanup_expired_auth_sessions() TO mapup_app';
+    END IF;
+END
+$$;

@@ -57,7 +57,7 @@ For a clean clone, initialize the entire stack without entering SQL manually:
 On the **first startup with a genuinely fresh volume**, PostgreSQL runs the
 init scripts once in order: `001_enable_postgis.sql`,
 `002_application_schema.sql`, the `mapup_app` role and base grants,
-`003_alert_rule_status_permission.sql`, then
+`003_alert_rule_status_permission.sql`, `004_auth_sessions.sql`, then
 `004_set_app_password.sh`. The role is created as `NOLOGIN`; the final script
 passes the cleartext password to psql's `\password` prompt through stdin.
 psql sends a SCRAM verifier rather than cleartext in SQL; the password is not
@@ -120,6 +120,10 @@ Compose and the backend use these environment variables:
 | `AUTH_PASSWORD` | Operator password |
 | `AUTH_SECRET` | Random session-signing secret, at least 32 bytes |
 | `AUTH_COOKIE_SECURE` | `false` for local HTTP; `true` behind HTTPS |
+| `ALLOWED_FRONTEND_ORIGINS` | Comma-separated exact HTTPS frontend origins; no wildcard origins |
+| `EXPECTED_RENDER_HOST` | Backend hostname accepted for trusted Vercel proxy and WebSocket requests |
+| `VERCEL_PROXY_SECRET` | Shared random secret used only by the Vercel routing transform and backend |
+| `WS_TICKET_TTL` | WebSocket ticket lifetime from `30s` to `60s`; defaults to `45s` |
 | `GIN_MODE` | `debug` locally; `release` in the Compose application container |
 | `PORT` | Platform-assigned Go API listen port; takes precedence when set |
 | `SERVER_PORT` | Local/Docker Compose fallback listen port; defaults to `8080` |
@@ -158,20 +162,111 @@ arguments, or logs. `DATABASE_URL` uses the local host port, normally
 Authentication uses one configured username/password and an eight-hour HMAC
 signed session cookie. Login credentials are not stored in browser storage.
 The cookie is `HttpOnly`, `SameSite=Strict`, and `Secure` is controlled by
-`AUTH_COOKIE_SECURE`. Health and readiness remain public; every business REST
-route and `/ws/alerts` requires the session. Use HTTPS and set
-`AUTH_COOKIE_SECURE=true` in hosted deployments. Do not expose an HTTP
-deployment publicly.
+`AUTH_COOKIE_SECURE`. Health and readiness remain public. In production, REST
+requests must pass through the trusted Vercel `/api` proxy; the backend checks
+its secret header, expected Render hostname, and any supplied frontend Origin.
+Each signed cookie is indexed by its SHA-256 fingerprint in `auth_sessions`;
+the raw cookie is never persisted. Authenticated requests require both a valid
+HMAC signature and an active, unexpired database record. Database failures
+fail closed. Use HTTPS and set `AUTH_COOKIE_SECURE=true` in hosted deployments.
+Do not expose an HTTP deployment publicly.
 
 The cookie is a custom HMAC-SHA256 expiry token, not a JWT. Logout clears the
-browser cookie but does not revoke a copied token; it remains valid until
-expiry. Existing WebSocket connections are checked at handshake only and can
-remain connected after logout or expiry. Login has no dedicated rate limit,
-and the configured operator password is not stored as a bcrypt/Argon2 hash.
-Unsafe requests reject mismatched Origin/Referer metadata when browsers send
-it; requests without browser-origin metadata are allowed for command-line API
-clients. These single-operator assessment limitations must be addressed
-before public deployment.
+Logout persistently sets `revoked_at`; a copied cookie remains rejected after a
+backend restart. Expired records are cleaned at startup and hourly. The runtime
+database role can select/insert session rows and execute narrowly scoped
+security-definer revoke/cleanup functions; it has no direct UPDATE or DELETE
+grant on the session table.
+
+The production WebSocket handshake goes directly to Render. The browser
+generates a fresh ephemeral ECDSA P-256 key pair for each connection attempt;
+the private key is non-extractable and never stored. It sends the uncompressed
+65-byte public key, base64url-encoded, to authenticated
+`POST /api/auth/ws-ticket`. The backend returns a random 32-byte ticket and
+32-byte challenge, both base64url-encoded, with a 30–60 second expiry and
+`Cache-Control: no-store`. The backend stores only the ticket and challenge
+hashes, plus the public key, session fingerprint, and expiry. The browser signs
+the exact decoded 32 challenge bytes with ECDSA P-256/SHA-256. The signature is
+the 64-byte IEEE P1363 `r || s` representation, base64url-encoded, sent with
+the ticket and challenge as WebSocket subprotocols (not URL parameters). The
+backend verifies proof before atomically consuming the ticket. Invalid proofs
+do not consume it; expired, reused, revoked, or unknown tickets are rejected.
+Local development retains cookie-authenticated WebSockets as a compatibility
+fallback; the current frontend uses proof-of-possession tickets in both
+development and production.
+
+Session state persists in PostgreSQL, but outstanding ticket state, WebSocket
+connections, and alert fan-out remain process-local. Run one backend instance.
+Horizontal scaling requires a shared ticket store and cross-instance socket
+revocation/event distribution. Login has no dedicated rate limit, and the
+configured operator password is not stored as a bcrypt/Argon2 hash. These
+single-operator assessment limitations must be addressed before public
+deployment.
+
+## Vercel frontend with Render backend
+
+The split-domain setup keeps REST same-origin to avoid third-party cookies.
+`frontend/vercel.json` adds a server-side route transform for
+`X-Mapup-Proxy-Secret`, rewrites `/api/:path*` to the Render backend with the
+`/api` prefix removed, and uses `/index.html` as the React Router SPA fallback.
+Static files are served normally. WebSocket traffic is not rewritten through
+Vercel: the browser connects directly to Render over WSS after obtaining a
+ticket through the authenticated `/api/auth/ws-ticket` endpoint. The ticket is
+sent in the WebSocket subprotocol header, never in the URL or query string.
+Proof is sent as additional subprotocols: `mapup-ticket.<ticket>`,
+`mapup-challenge.<challenge>`, and `mapup-proof.<signature>`, alongside
+`mapup-alerts-v1`. The P-256 private key is held only in browser memory and
+regenerated for every reconnect.
+
+Before deploying the session-aware backend to an existing database, take a
+backup and apply `backend/migrations/004_auth_sessions.sql` once with an
+administrative database role. Do not run it as `mapup_app`; the migration owns
+the table/functions and grants the runtime role only its minimal required
+access. Do not edit or rerun migration `002_application_schema.sql`. Apply the
+migration before rolling out the new backend binary. A rollback to the prior
+backend binary can leave the additive table and functions in place; do not drop
+them while any new backend instance may still be running. Fresh Compose
+initialization applies migration 004 automatically; normal startup on an
+existing volume does not rerun initialization scripts.
+
+Configure the Vercel project with:
+
+| Setting | Value |
+| --- | --- |
+| Root Directory | `frontend` |
+| Framework Preset | Vite |
+| Install Command | `npm ci` |
+| Build Command | `npm run build` |
+| Output Directory | `dist` |
+| `VITE_API_BASE_URL` | `/api` |
+| `VITE_WEBSOCKET_URL` | `wss://mapup-backend-nr59.onrender.com/ws/alerts` |
+| `VERCEL_PROXY_SECRET` | A random secret of at least 32 bytes; Production environment; **do not** prefix with `VITE_` |
+
+Set these backend environment variables on Render alongside the existing
+database and authentication variables:
+
+| Variable | Production value |
+| --- | --- |
+| `ALLOWED_FRONTEND_ORIGINS` | Exact origin, for example `https://<your-project>.vercel.app`; comma-separate any additional exact production/custom origins |
+| `EXPECTED_RENDER_HOST` | `mapup-backend-nr59.onrender.com` |
+| `VERCEL_PROXY_SECRET` | The same private value configured for the Vercel route transform |
+| `WS_TICKET_TTL` | `45s` |
+| `AUTH_COOKIE_SECURE` | `true` |
+
+Do not add wildcard Vercel origins. The frontend's host-only `Secure`,
+`HttpOnly`, `SameSite=Strict` cookie belongs to the Vercel domain; browser
+requests send it to same-origin `/api`, and Vercel forwards it to Render.
+Because REST is same-origin, no cross-origin browser CORS policy is needed.
+Authenticated API responses are `private, no-store`.
+
+Session revocations persist in PostgreSQL and survive backend restarts.
+Outstanding tickets and WebSocket connections remain in process memory, are
+bound to the issuing session and browser public key, and are invalidated on
+logout within that backend instance. Run the backend as one instance.
+Horizontal scaling requires shared ticket state and cross-instance WebSocket
+revocation/fan-out. The Vercel secret is inserted at request time by
+`vercel.json`; never put it in a `VITE_` variable, source file, or browser
+request.
 
 ## Run locally with Go and Vite
 
@@ -332,8 +427,9 @@ if ($logout.status -ne 'logged_out') { throw 'Logout failed' }
 The unauthenticated geofence request should return `401` with `time_ns`;
 the authenticated request should return `200`. The session cookie stays in
 PowerShell memory and is discarded when the session ends. The browser client
-logs in through the same-origin proxy and the browser automatically
-authenticates the WebSocket handshake and reconnections with the cookie.
+logs in through the same-origin proxy. Its WebSocket reconnects use fresh
+proof-of-possession tickets; the PowerShell smoke checks above validate REST
+login, authenticated API access, and logout only.
 
 For authenticated `curl.exe` checks in PowerShell, pass login JSON over stdin
 and keep the session cookie in a temporary file rather than printing it:
@@ -393,8 +489,9 @@ PostGIS integration tests create and clean up fixture rows. `TEST_DATABASE_URL`
 must connect as the restricted `mapup_app` role to a dedicated disposable
 PostGIS database/container; `TEST_DATABASE_ADMIN_URL` must be an administrative
 connection to that same disposable database for fixture cleanup and intentional
-DDL-failure tests. Apply migration `003_alert_rule_status_permission.sql` after
-the role exists. Never point either variable at the normal development database.
+DDL-failure tests. Apply migrations `003_alert_rule_status_permission.sql` and
+`004_auth_sessions.sql` after the role exists. Never point either variable at
+the normal development database.
 Do not delete or recreate the persistent development volume.
 
 ## API routes

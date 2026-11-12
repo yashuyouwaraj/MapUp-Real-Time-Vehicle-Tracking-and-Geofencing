@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
+	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/auth"
 )
 
 const (
@@ -42,6 +43,8 @@ type Hub struct {
 	queueSize    int
 	mu           sync.RWMutex
 	clients      map[*Client]struct{}
+	sessions     map[[32]byte]map[*Client]struct{}
+	revoked      map[[32]byte]time.Time
 	closed       bool
 	connected    chan struct{}
 	pumps        sync.WaitGroup
@@ -55,6 +58,7 @@ type Client struct {
 	send     chan outboundMessage
 	done     chan struct{}
 	stopOnce sync.Once
+	session  auth.Session
 }
 
 func NewHub(logger *slog.Logger) *Hub {
@@ -69,48 +73,43 @@ func NewHubWithQueueSize(logger *slog.Logger, queueSize int) *Hub {
 		logger:       logger,
 		queueSize:    queueSize,
 		clients:      make(map[*Client]struct{}),
+		sessions:     make(map[[32]byte]map[*Client]struct{}),
+		revoked:      make(map[[32]byte]time.Time),
 		connected:    make(chan struct{}, 1),
 		shutdownDone: make(chan struct{}),
 	}
 }
 
-var upgrader = websocket.Upgrader{
-	ReadBufferSize:  1024,
-	WriteBufferSize: 1024,
-	CheckOrigin: func(request *http.Request) bool {
-		origin := request.Header.Get("Origin")
-		if origin == "" {
-			return true
-		}
-		parsed, err := url.Parse(origin)
-		if err != nil || parsed.Host == "" || parsed.Host != request.Host {
-			return false
-		}
-		requestScheme := "http"
-		if request.TLS != nil {
-			requestScheme = "https"
-		} else if forwarded := request.Header.Get("X-Forwarded-Proto"); forwarded == "http" || forwarded == "https" {
-			requestScheme = forwarded
-		}
-		return parsed.Scheme == requestScheme
-	},
+func (h *Hub) Handler(c *gin.Context) {
+	h.serve(c, sameRequestHostOrigin, auth.Session{})
 }
 
-func (h *Hub) Handler(c *gin.Context) {
+func (h *Hub) serve(c *gin.Context, checkOrigin func(*http.Request) bool, session auth.Session) {
+	upgrader := websocket.Upgrader{
+		ReadBufferSize:  1024,
+		WriteBufferSize: 1024,
+		Subprotocols:    []string{AlertSubprotocol},
+		CheckOrigin:     checkOrigin,
+	}
 	conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
 		h.logger.Warn("websocket upgrade failed", "error", err)
 		return
 	}
 	client := &Client{
-		hub:  h,
-		conn: conn,
-		send: make(chan outboundMessage, h.queueSize),
-		done: make(chan struct{}),
+		hub:     h,
+		conn:    conn,
+		send:    make(chan outboundMessage, h.queueSize),
+		done:    make(chan struct{}),
+		session: session,
 	}
 
 	h.mu.Lock()
-	if h.closed {
+	now := time.Now()
+	h.removeExpiredRevocationsLocked(now)
+	revokedUntil, revoked := h.revoked[session.Fingerprint]
+	sessionExpired := !session.ExpiresAt.IsZero() && !now.Before(session.ExpiresAt)
+	if h.closed || sessionExpired || (revoked && now.Before(revokedUntil)) {
 		h.mu.Unlock()
 		_ = conn.WriteControl(
 			websocket.CloseMessage,
@@ -121,6 +120,12 @@ func (h *Hub) Handler(c *gin.Context) {
 		return
 	}
 	h.clients[client] = struct{}{}
+	if session.Fingerprint != ([32]byte{}) {
+		if h.sessions[session.Fingerprint] == nil {
+			h.sessions[session.Fingerprint] = make(map[*Client]struct{})
+		}
+		h.sessions[session.Fingerprint][client] = struct{}{}
+	}
 	h.pumps.Add(2)
 	h.mu.Unlock()
 
@@ -130,6 +135,25 @@ func (h *Hub) Handler(c *gin.Context) {
 	}
 	go client.writePump()
 	go client.readPump()
+}
+
+func sameRequestHostOrigin(request *http.Request) bool {
+	origin := request.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	parsed, err := url.Parse(origin)
+	if err != nil || parsed.Host == "" || parsed.Host != request.Host ||
+		(parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return false
+	}
+	scheme := "http"
+	if request.TLS != nil {
+		scheme = "https"
+	} else if request.URL != nil && request.URL.Scheme != "" {
+		scheme = request.URL.Scheme
+	}
+	return parsed.Scheme == scheme
 }
 
 func (h *Hub) Connected() <-chan struct{} {
@@ -200,7 +224,31 @@ func (h *Hub) Broadcast(ctx context.Context, payload []byte) error {
 func (h *Hub) remove(client *Client) {
 	h.mu.Lock()
 	delete(h.clients, client)
+	fingerprint := client.session.Fingerprint
+	delete(h.sessions[fingerprint], client)
+	if len(h.sessions[fingerprint]) == 0 {
+		delete(h.sessions, fingerprint)
+	}
 	h.mu.Unlock()
+}
+
+func (h *Hub) RevokeSession(session auth.Session) {
+	h.mu.Lock()
+	if time.Now().Before(session.ExpiresAt) {
+		h.revoked[session.Fingerprint] = session.ExpiresAt
+	}
+	for client := range h.sessions[session.Fingerprint] {
+		client.stop()
+	}
+	h.mu.Unlock()
+}
+
+func (h *Hub) removeExpiredRevocationsLocked(now time.Time) {
+	for fingerprint, expiresAt := range h.revoked {
+		if !now.Before(expiresAt) {
+			delete(h.revoked, fingerprint)
+		}
+	}
 }
 
 func (h *Hub) Shutdown(ctx context.Context) error {
@@ -257,6 +305,12 @@ func (c *Client) writePump() {
 		c.hub.remove(c)
 	}()
 
+	var sessionExpiry <-chan time.Time
+	if !c.session.ExpiresAt.IsZero() {
+		timer := time.NewTimer(time.Until(c.session.ExpiresAt))
+		defer timer.Stop()
+		sessionExpiry = timer.C
+	}
 	for {
 		select {
 		case <-c.done:
@@ -266,9 +320,18 @@ func (c *Client) writePump() {
 				time.Now().Add(writeWait),
 			)
 			return
+		case <-sessionExpiry:
+			return
 		case delivery := <-c.send:
+			c.hub.mu.RLock()
+			if (!c.session.ExpiresAt.IsZero() && !time.Now().Before(c.session.ExpiresAt)) ||
+				channelClosed(c.done) {
+				c.hub.mu.RUnlock()
+				return
+			}
 			_ = c.conn.SetWriteDeadline(time.Now().Add(writeWait))
 			err := c.conn.WriteMessage(websocket.TextMessage, delivery.payload)
+			c.hub.mu.RUnlock()
 			delivery.written <- err
 			if err != nil {
 				return
@@ -279,5 +342,14 @@ func (c *Client) writePump() {
 				return
 			}
 		}
+	}
+}
+
+func channelClosed(ch <-chan struct{}) bool {
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
 	}
 }

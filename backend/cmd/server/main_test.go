@@ -89,6 +89,21 @@ func TestRouterRejectsCrossOriginMutations(t *testing.T) {
 	}
 }
 
+func TestRouterDisablesResponseCaching(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	router := newRouter(logger, time.Second)
+	router.GET("/private", func(c *gin.Context) {
+		c.Status(http.StatusNoContent)
+	})
+
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/private", nil))
+	if got := response.Header().Get("Cache-Control"); got != "private, no-store" {
+		t.Fatalf("Cache-Control = %q, want private, no-store", got)
+	}
+}
+
 func TestRequestTimeoutDoesNotApplyToWebSocketPath(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))

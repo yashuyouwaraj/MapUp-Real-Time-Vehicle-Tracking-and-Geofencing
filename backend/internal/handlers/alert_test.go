@@ -33,6 +33,33 @@ type fakeAlertService struct {
 	history       models.AlertHistory
 }
 
+type alertTestSessionStore struct {
+	sessions map[[32]byte]auth.Session
+}
+
+func (store *alertTestSessionStore) Create(_ context.Context, session auth.Session) error {
+	store.sessions[session.Fingerprint] = session
+	return nil
+}
+
+func (store *alertTestSessionStore) FindActive(
+	_ context.Context,
+	fingerprint [32]byte,
+	now time.Time,
+) (auth.Session, bool, error) {
+	session, exists := store.sessions[fingerprint]
+	return session, exists && now.Before(session.ExpiresAt), nil
+}
+
+func (store *alertTestSessionStore) Revoke(_ context.Context, fingerprint [32]byte) error {
+	delete(store.sessions, fingerprint)
+	return nil
+}
+
+func (store *alertTestSessionStore) CleanupExpired(context.Context) error {
+	return nil
+}
+
 func (s fakeAlertService) Configure(context.Context, models.ConfigureAlertRuleInput) (models.AlertRule, error) {
 	return s.rule, s.configErr
 }
@@ -337,7 +364,13 @@ func TestUpdateAlertStatusMapsValidationAndNotFoundErrors(t *testing.T) {
 
 func TestUpdateAlertStatusRequiresAuthentication(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	authenticator, err := auth.New("test-user", "test-password", []byte(strings.Repeat("s", 32)), false)
+	authenticator, err := auth.New(
+		"test-user",
+		"test-password",
+		[]byte(strings.Repeat("s", 32)),
+		false,
+		&alertTestSessionStore{sessions: make(map[[32]byte]auth.Session)},
+	)
 	if err != nil {
 		t.Fatalf("create test authenticator: %v", err)
 	}
