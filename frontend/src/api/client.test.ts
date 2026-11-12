@@ -11,6 +11,7 @@ describe('API URL configuration', () => {
   it('uses the relative REST proxy and root WebSocket route by default', () => {
     expect(apiBaseURL).toBe('/api')
     expect(websocketURL()).toBe('ws://localhost:3000/ws/alerts')
+    expect(apiClient.defaults.withCredentials).toBe(true)
   })
 
   it('retries transient GET failures and returns the successful response', async () => {

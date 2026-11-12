@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useAppData } from './AppDataContext'
 import type { LiveAlert } from '../types/api'
-import { websocketURL } from '../api/client'
+import { api, websocketURL } from '../api/client'
 
 export type WebSocketStatus = 'connecting' | 'connected' | 'reconnecting' | 'disconnected'
 
@@ -46,12 +46,24 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
       socket.onclose = () => {
         if (!active) return
         setStatus('reconnecting')
-        reconnectTimer = window.setTimeout(connect, reconnectDelay(attempt))
-        attempt += 1
+        void api.session().then(({ authenticated }) => {
+          if (!active) return
+          if (!authenticated) {
+            setStatus('disconnected')
+            window.dispatchEvent(new Event('mapup:unauthorized'))
+            return
+          }
+          reconnectTimer = window.setTimeout(connect, reconnectDelay(attempt))
+          attempt += 1
+        }).catch(() => {
+          if (!active) return
+          reconnectTimer = window.setTimeout(connect, reconnectDelay(attempt))
+          attempt += 1
+        })
       }
     }
 
-    connect()
+    reconnectTimer = window.setTimeout(connect, 0)
     return () => {
       active = false
       if (reconnectTimer !== undefined) window.clearTimeout(reconnectTimer)

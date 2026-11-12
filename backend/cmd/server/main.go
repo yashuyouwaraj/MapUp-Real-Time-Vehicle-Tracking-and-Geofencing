@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/alert"
+	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/auth"
 	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/config"
 	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/database"
 	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/geofence"
@@ -41,6 +42,15 @@ func run(logger *slog.Logger) error {
 	}
 
 	gin.SetMode(cfg.GinMode)
+	authenticator, err := auth.New(
+		cfg.AuthUsername,
+		cfg.AuthPassword,
+		cfg.AuthSigningKey,
+		cfg.AuthCookieSecure,
+	)
+	if err != nil {
+		return fmt.Errorf("configure authentication: %w", err)
+	}
 
 	startupCtx, cancelStartup := context.WithTimeout(context.Background(), 5*time.Second)
 	pool, err := database.NewPool(startupCtx, cfg.DatabaseURL, cfg.DatabaseConnectTimeout)
@@ -53,21 +63,26 @@ func run(logger *slog.Logger) error {
 	router := newRouter(logger, cfg.RequestTimeout)
 	router.GET("/health", handlers.Health)
 	router.GET("/ready", handlers.Readiness(pool))
+	router.POST("/auth/login", authenticator.Login)
+	router.GET("/auth/session", authenticator.Session)
+	router.POST("/auth/logout", authenticator.Logout)
+	business := router.Group("")
+	business.Use(authenticator.Middleware())
 	geofenceRepository := repository.NewGeofenceRepository(pool)
 	geofenceService := geofence.NewService(geofenceRepository)
 	geofenceHandler := handlers.NewGeofenceHandler(geofenceService, logger)
-	router.POST("/geofences", geofenceHandler.Create)
-	router.GET("/geofences", geofenceHandler.List)
+	business.POST("/geofences", geofenceHandler.Create)
+	business.GET("/geofences", geofenceHandler.List)
 	vehicleRepository := repository.NewVehicleRepository(pool)
 	vehicleService := vehicle.NewService(vehicleRepository)
 	vehicleHandler := handlers.NewVehicleHandler(vehicleService, logger)
-	router.POST("/vehicles", vehicleHandler.Create)
-	router.GET("/vehicles", vehicleHandler.List)
+	business.POST("/vehicles", vehicleHandler.Create)
+	business.GET("/vehicles", vehicleHandler.List)
 	alertRepository := repository.NewAlertRepository(pool)
 	alertService := alert.NewService(alertRepository)
 	alertHandler := handlers.NewAlertHandler(alertService, logger)
-	router.POST("/alerts/configure", alertHandler.Configure)
-	router.GET("/alerts", alertHandler.List)
+	business.POST("/alerts/configure", alertHandler.Configure)
+	business.GET("/alerts", alertHandler.List)
 	hub := websockethub.NewHub(logger)
 	dispatcher := alert.NewDispatcher(alertRepository, hub, logger, time.Second)
 	dispatcherCtx, cancelDispatcher := context.WithCancel(context.Background())
@@ -87,13 +102,13 @@ func run(logger *slog.Logger) error {
 	}()
 	locationService := vehicle.NewLocationService(vehicleRepository, dispatcher)
 	locationHandler := handlers.NewVehicleLocationHandler(locationService, logger)
-	router.POST("/vehicles/location", locationHandler.Update)
-	router.GET("/vehicles/location/:vehicle_id", locationHandler.Get)
-	router.GET("/ws/alerts", hub.Handler)
+	business.POST("/vehicles/location", locationHandler.Update)
+	business.GET("/vehicles/location/:vehicle_id", locationHandler.Get)
+	business.GET("/ws/alerts", hub.Handler)
 	violationRepository := repository.NewViolationRepository(pool)
 	violationService := violation.NewService(violationRepository)
 	violationHandler := handlers.NewViolationHandler(violationService, logger)
-	router.GET("/violations/history", violationHandler.History)
+	business.GET("/violations/history", violationHandler.History)
 
 	server := &http.Server{
 		Addr:              ":" + cfg.ServerPort,

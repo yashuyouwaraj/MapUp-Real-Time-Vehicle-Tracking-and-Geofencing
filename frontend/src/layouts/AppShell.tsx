@@ -20,6 +20,7 @@ import {
 import {
   Brightness4Outlined,
   Brightness7Outlined,
+  LogoutOutlined,
   MenuOutlined,
   NotificationsOutlined,
   WifiTetheringOutlined,
@@ -45,6 +46,7 @@ interface AppShellProps {
   onThemeToggle: () => void
   websocketStatus: WebSocketStatus
   apiOnline: boolean
+  onLogout: () => void
 }
 
 export function AppShell({
@@ -58,6 +60,7 @@ export function AppShell({
   onThemeToggle,
   websocketStatus,
   apiOnline,
+  onLogout,
 }: AppShellProps) {
   const theme = useTheme()
   const mobile = useMediaQuery(theme.breakpoints.down('md'))
@@ -152,6 +155,11 @@ export function AppShell({
                 <Badge badgeContent={alerts.length} color="secondary" max={99}>
                   <NotificationsOutlined />
                 </Badge>
+              </IconButton>
+            </Tooltip>
+            <Tooltip title="Sign out">
+              <IconButton aria-label="Sign out" onClick={onLogout}>
+                <LogoutOutlined />
               </IconButton>
             </Tooltip>
             <Divider orientation="vertical" flexItem className="header-divider" />

@@ -1,5 +1,8 @@
 # Full-Stack Developer Assessment: Geofencing & Real-time Alert System
 
+For Windows local setup, restricted database role provisioning, verification,
+and current security limitations, see [SETUP.md](./SETUP.md).
+
 ## 📋 Overview
 
 This assessment evaluates your ability to build a complete full-stack application with real-time capabilities. You will develop:
@@ -98,6 +101,16 @@ Create a new geofence with polygonal boundaries.
   "time_ns": "1234567"
 }
 ```
+
+### Authentication endpoints
+
+`POST /auth/login` accepts `{"username":"...","password":"..."}` and sets an
+eight-hour signed `HttpOnly`, `SameSite=Strict` session cookie.
+`GET /auth/session` reports whether the cookie is valid, and
+`POST /auth/logout` clears it. Credentials and the signing key are configured
+only in the backend environment. Every business endpoint below and
+`/ws/alerts` requires the session cookie; `/health` and `/ready` are public.
+Authentication and error responses include `time_ns`.
 
 ---
 
@@ -598,7 +611,42 @@ outside, inside, repeated-inside, and outside locations, then verifies
 violations and WebSocket alerts. Each full run intentionally adds two
 transition records; neither command deletes or resets database data. The API
 defaults to `http://127.0.0.1:8080`; set `MAPUP_API_BASE_URL` when the local API
-uses a different address.
+uses a different address. The demo reads `AUTH_USERNAME` and `AUTH_PASSWORD`
+from the environment and authenticates its REST and WebSocket clients.
+
+## Local database runtime role
+
+The backend should connect as the restricted `mapup_app` role, not the
+administrative Compose role `mapup`. Keep `POSTGRES_USER=mapup` for
+administrative migrations and database maintenance. Provision `mapup_app`
+using the steps in [SETUP.md](./SETUP.md); migrations must continue to run as
+an administrator. Do not copy the placeholder runtime password into a real
+environment.
+
+## Authentication
+
+Set `AUTH_USERNAME`, `AUTH_PASSWORD`, and a random `AUTH_SECRET` of at least
+32 bytes in the server environment. `POST /auth/login` exchanges the configured
+credentials for an eight-hour signed, `HttpOnly`, `SameSite=Strict` session
+cookie. `GET /auth/session` checks that cookie, and `POST /auth/logout` clears
+it. The React app keeps no credential or token in browser storage; same-origin
+browser requests and WebSocket connections send the cookie automatically.
+
+All business REST routes and `/ws/alerts` require a valid session. `/health`
+and `/ready` stay public for liveness and readiness probes. The assessment
+implementation has one configured operator identity rather than per-user
+accounts or role tiers. Keep `AUTH_COOKIE_SECURE=false` only for local HTTP
+development; use `true` behind HTTPS in any hosted environment. Do not expose
+the application publicly until TLS termination and deployment settings are
+configured and verified.
+
+## Local Compose deployment
+
+The root Compose file preserves the PostgreSQL service and `postgres_data`
+named volume, and adds a Go API container plus an Nginx-served React production
+build. The frontend is bound to loopback port `8081` by default; the API is
+internal to the Compose network. See [SETUP.md](./SETUP.md) for environment
+configuration, commands, TLS guidance, and the end-to-end demo.
 
 ## Production runtime configuration
 
@@ -611,6 +659,10 @@ GIN_MODE=release
 DATABASE_URL=postgres://APP_USER:URL_ENCODED_PASSWORD@DB_HOST:5432/DB_NAME?sslmode=verify-full
 DATABASE_CONNECT_TIMEOUT=5s
 REQUEST_TIMEOUT=15s
+AUTH_USERNAME=deployment-configured-user
+AUTH_PASSWORD=<deployment secret>
+AUTH_SECRET=<random deployment secret, at least 32 bytes>
+AUTH_COOKIE_SECURE=true
 ```
 
 Use the database provider's CA settings when required. The database connection
@@ -618,6 +670,13 @@ timeout bounds new PostgreSQL connections; the request timeout bounds REST
 handler/database contexts. `/ws/alerts` is deliberately excluded from that
 request deadline so long-lived WebSocket connections remain open. The server
 does not set a global write timeout for the same reason.
+
+Set the frontend API base to `/api` and route `/api/*` and `/ws/*` through the
+same-origin reverse proxy. Terminate TLS at a trusted load balancer or ingress,
+forward HTTP and WebSocket traffic over a private network, and use PostgreSQL
+TLS with certificate verification (`sslmode=verify-full`) for remote databases.
+No external deployment, image publication, or assignment submission has been
+performed from this workspace.
 
 ---
 

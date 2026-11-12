@@ -6,16 +6,20 @@ creates the application tables and indexes. The schema migration intentionally
 does not use `IF NOT EXISTS`, so accidental reapplication fails instead of
 silently hiding a partially applied migration.
 
-For local development, copy `.env.example` to `.env`, replace the local
-placeholder password, and run `docker compose up -d` from the repository root.
-The database is published on `127.0.0.1:5433`, and `DATABASE_URL` in `.env`
-configures the backend connection.
+For local development, create or update the ignored root `.env` with separate
+administrative and runtime credentials, then run `docker compose up -d postgres`
+from the repository root. The database is published on `127.0.0.1:5433`.
+`POSTGRES_USER=mapup` is the Compose/migration administrator; the backend
+`DATABASE_URL` should use the restricted `mapup_app` role after it is provisioned.
+See the repository [SETUP.md](../../SETUP.md) for role creation, grants, password
+configuration, and backend startup.
 The Compose health check verifies that the configured database role can run a
 query; a healthy server socket alone does not confirm that the configured
 credentials match an existing database volume. Changing `POSTGRES_USER` or
-`POSTGRES_PASSWORD` does not update credentials in an already initialized
-volume. Keep `DATABASE_URL` consistent with the role and password originally
-used to initialize it; do not remove the volume to resolve a mismatch.
+`POSTGRES_PASSWORD` does not update the administrator credentials in an already
+initialized volume. Keep those settings consistent for administrative Compose
+operations; configure the backend `DATABASE_URL` separately for `mapup_app`.
+Do not remove the volume to resolve a credential mismatch.
 
 The Compose file mounts both migrations into PostgreSQL's
 `/docker-entrypoint-initdb.d` directory. The official image runs these scripts
@@ -26,10 +30,10 @@ files manually, for example:
 
 ```powershell
 Get-Content -Raw backend\migrations\002_application_schema.sql |
-  docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U $env:POSTGRES_USER -d $env:POSTGRES_DB
+  docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U mapup -d geofencing
 ```
 
-Set `POSTGRES_USER` and `POSTGRES_DB` in `.env` before running that command.
+Use the administrative role for migrations, not the application runtime role.
 
 ## Coordinate convention
 
@@ -46,7 +50,7 @@ With an initialized test database, run the schema checks using `psql`:
 
 ```powershell
 Get-Content -Raw backend\tests\schema_test.sql |
-  docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U $env:POSTGRES_USER -d $env:POSTGRES_DB
+  docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U mapup -d geofencing
 ```
 
 The script runs in a transaction and rolls back its sample data.

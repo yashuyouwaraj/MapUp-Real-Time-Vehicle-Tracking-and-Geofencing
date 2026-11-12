@@ -13,22 +13,39 @@ type Config struct {
 	DatabaseURL            string
 	ServerPort             string
 	GinMode                string
+	AuthUsername           string
+	AuthPassword           string
+	AuthSigningKey         []byte
+	AuthCookieSecure       bool
 	DatabaseConnectTimeout time.Duration
 	RequestTimeout         time.Duration
 }
 
 func Load() (Config, error) {
+	var err error
 	cfg := Config{
-		DatabaseURL: os.Getenv("DATABASE_URL"),
-		ServerPort:  envOrDefault("SERVER_PORT", "8080"),
-		GinMode:     envOrDefault("GIN_MODE", gin.DebugMode),
+		DatabaseURL:    os.Getenv("DATABASE_URL"),
+		ServerPort:     envOrDefault("SERVER_PORT", "8080"),
+		GinMode:        envOrDefault("GIN_MODE", gin.DebugMode),
+		AuthUsername:   os.Getenv("AUTH_USERNAME"),
+		AuthPassword:   os.Getenv("AUTH_PASSWORD"),
+		AuthSigningKey: []byte(os.Getenv("AUTH_SECRET")),
 	}
 
 	if cfg.DatabaseURL == "" {
 		return Config{}, fmt.Errorf("DATABASE_URL is required")
 	}
+	if cfg.AuthUsername == "" || cfg.AuthPassword == "" {
+		return Config{}, fmt.Errorf("AUTH_USERNAME and AUTH_PASSWORD are required")
+	}
+	if len(cfg.AuthSigningKey) < 32 {
+		return Config{}, fmt.Errorf("AUTH_SECRET must contain at least 32 bytes")
+	}
+	cfg.AuthCookieSecure, err = strconv.ParseBool(envOrDefault("AUTH_COOKIE_SECURE", "false"))
+	if err != nil {
+		return Config{}, fmt.Errorf("AUTH_COOKIE_SECURE must be true or false")
+	}
 
-	var err error
 	cfg.DatabaseConnectTimeout, err = durationFromEnv("DATABASE_CONNECT_TIMEOUT", 5*time.Second)
 	if err != nil {
 		return Config{}, err
@@ -48,7 +65,6 @@ func Load() (Config, error) {
 	default:
 		return Config{}, fmt.Errorf("GIN_MODE must be debug, release, or test")
 	}
-
 	return cfg, nil
 }
 

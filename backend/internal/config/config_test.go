@@ -12,6 +12,10 @@ func setValidEnvironment(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://user:pass@localhost/geofencing?sslmode=verify-full")
 	t.Setenv("SERVER_PORT", "")
 	t.Setenv("GIN_MODE", "")
+	t.Setenv("AUTH_USERNAME", "operator")
+	t.Setenv("AUTH_PASSWORD", "test-password")
+	t.Setenv("AUTH_SECRET", "test-signing-key-that-is-at-least-32-bytes")
+	t.Setenv("AUTH_COOKIE_SECURE", "")
 	t.Setenv("DATABASE_CONNECT_TIMEOUT", "")
 	t.Setenv("REQUEST_TIMEOUT", "")
 }
@@ -29,6 +33,7 @@ func TestLoadUsesDevelopmentDefaultsAndAllowsProductionValues(t *testing.T) {
 	}
 
 	t.Setenv("GIN_MODE", gin.ReleaseMode)
+	t.Setenv("AUTH_COOKIE_SECURE", "true")
 	t.Setenv("DATABASE_CONNECT_TIMEOUT", "3s")
 	t.Setenv("REQUEST_TIMEOUT", "20s")
 	cfg, err = Load()
@@ -39,6 +44,28 @@ func TestLoadUsesDevelopmentDefaultsAndAllowsProductionValues(t *testing.T) {
 		cfg.DatabaseConnectTimeout != 3*time.Second ||
 		cfg.RequestTimeout != 20*time.Second {
 		t.Fatalf("unexpected production settings: %+v", cfg)
+	}
+}
+
+func TestLoadRejectsMissingOrShortAuthenticationConfiguration(t *testing.T) {
+	tests := []struct {
+		name  string
+		key   string
+		value string
+	}{
+		{name: "username", key: "AUTH_USERNAME"},
+		{name: "password", key: "AUTH_PASSWORD"},
+		{name: "short signing key", key: "AUTH_SECRET", value: "short"},
+		{name: "invalid secure cookie", key: "AUTH_COOKIE_SECURE", value: "sometimes"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			setValidEnvironment(t)
+			t.Setenv(test.key, test.value)
+			if _, err := Load(); err == nil {
+				t.Fatalf("expected invalid %s to be rejected", test.key)
+			}
+		})
 	}
 }
 

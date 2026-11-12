@@ -1,0 +1,331 @@
+# MapUp local setup and readiness
+
+## Requirements
+
+- Docker Desktop with Docker Compose.
+- Go 1.25 or newer.
+- Node.js compatible with the installed Vite 8 toolchain and npm.
+- PowerShell on Windows.
+
+The Compose stack includes PostgreSQL/PostGIS, the Go API, and an Nginx-served
+React production build. It exposes the frontend only on `127.0.0.1:8081` by
+default; the API has no published host port.
+
+## Database and runtime role
+
+The root `.env` is local-only and ignored by Git. Do not overwrite an existing
+`.env`. For a new environment, copy `.env.example` and set distinct strong
+values for the administrative `POSTGRES_PASSWORD` and runtime password in
+`DATABASE_URL`. Compose initializes `POSTGRES_USER` only for a new database
+volume; changing those variables does not change credentials in an existing
+volume.
+
+Start the database and wait for its health check:
+
+```powershell
+docker compose up -d postgres
+docker compose ps
+```
+
+Apply migrations administratively. For an existing installation, inspect
+which numbered migrations have already run before applying any migration.
+Do not delete or recreate the database volume to fix a connection problem.
+
+Create the runtime login using the administrative connection. The statements
+are repeatable for this role; inspect an existing role and ownership before
+reconciling it:
+
+```powershell
+docker compose exec postgres psql -X -v ON_ERROR_STOP=1 -U mapup -d geofencing
+```
+
+At the `psql` prompt, run:
+
+```sql
+BEGIN;
+DO $role$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mapup_app') THEN
+        CREATE ROLE mapup_app NOLOGIN;
+    END IF;
+END
+$role$;
+ALTER ROLE mapup_app LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE
+    NOREPLICATION NOBYPASSRLS;
+GRANT CONNECT ON DATABASE geofencing TO mapup_app;
+GRANT USAGE ON SCHEMA public TO mapup_app;
+GRANT SELECT, INSERT ON TABLE
+    public.geofences,
+    public.vehicles,
+    public.vehicle_locations,
+    public.alert_rules,
+    public.violations
+TO mapup_app;
+GRANT SELECT, INSERT, UPDATE ON TABLE
+    public.vehicle_geofence_states,
+    public.alerts
+TO mapup_app;
+COMMIT;
+\password mapup_app
+```
+
+Enter the new password twice at the secure `psql` prompt. Do not put it in SQL
+files, shell history, terminal output, or source control. Update only the
+`DATABASE_URL` setting in the ignored root `.env`, URL-encoding the password.
+Leave `POSTGRES_USER=mapup` and the Compose initialization credentials as the
+administrative account.
+
+The runtime role must not own the database, schema, tables, or run migrations.
+It has no schema `CREATE`, table `DELETE`/`TRUNCATE`, `UPDATE` on `vehicles`,
+or sequence grants. There are currently no application sequences. Keep
+migration privileges administrative and add explicit runtime grants for any
+new table in the migration/provisioning instructions. Avoid broad default
+privileges unless their owner and scope are deliberately reviewed.
+
+## Authentication and environment configuration
+
+The backend requires these environment variables at startup:
+
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | Restricted `mapup_app` connection for direct local backend runs |
+| `DATABASE_URL_DOCKER` | Same restricted account, using Compose host `postgres:5432` |
+| `AUTH_USERNAME` | Single assessment operator login name |
+| `AUTH_PASSWORD` | Operator password |
+| `AUTH_SECRET` | Random session-signing secret, at least 32 bytes |
+| `AUTH_COOKIE_SECURE` | `false` for local HTTP; `true` behind HTTPS |
+| `GIN_MODE` | `debug` locally; `release` in the Compose application container |
+| `SERVER_PORT` | Go API listen port; defaults to `8080` |
+| `DATABASE_CONNECT_TIMEOUT` | Database connection timeout; defaults to `5s` |
+| `REQUEST_TIMEOUT` | REST handler timeout; defaults to `15s` |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Existing Compose database initialization/admin settings |
+| `FRONTEND_PORT` | Loopback port for the Compose frontend; defaults to `8081` |
+
+Use the ignored root `.env` for Compose configuration. Preserve its existing
+database values and add the authentication values; do not overwrite or commit
+it. Generate a unique `AUTH_SECRET` locally, for example:
+
+```powershell
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+Keep the generated value private and set it only in the environment or ignored
+local configuration. Set a distinct strong `AUTH_PASSWORD`; the example
+values in `.env.example` are placeholders. If the database password contains
+URL-reserved characters, percent-encode it in each database URL. `DATABASE_URL`
+uses `127.0.0.1:5433` for direct runs; `DATABASE_URL_DOCKER` uses
+`postgres:5432` for the Compose backend.
+
+Authentication uses one configured username/password and an eight-hour HMAC
+signed session cookie. Login credentials are not stored in browser storage.
+The cookie is `HttpOnly`, `SameSite=Strict`, and `Secure` is controlled by
+`AUTH_COOKIE_SECURE`. Health and readiness remain public; every business REST
+route and `/ws/alerts` requires the session. Use HTTPS and set
+`AUTH_COOKIE_SECURE=true` in hosted deployments. Do not expose an HTTP
+deployment publicly.
+
+## Run locally with Go and Vite
+
+The Go server reads process environment variables; it does not automatically
+load `.env`. Create the environment values in the PowerShell process without
+printing them, then start the server:
+
+```powershell
+Set-Location 'E:\Assignments\Geofencing & Real-time Alert System\backend'
+$envFile = Get-Content ..\.env
+foreach ($key in @('DATABASE_URL', 'AUTH_USERNAME', 'AUTH_PASSWORD', 'AUTH_SECRET')) {
+    $line = $envFile | Where-Object { $_ -match "^$key=" } | Select-Object -First 1
+    if ($line) { [Environment]::SetEnvironmentVariable($key, $line.Substring($key.Length + 1), 'Process') }
+}
+$env:GIN_MODE = 'debug'
+$env:AUTH_COOKIE_SECURE = 'false'
+go run ./cmd/server
+```
+
+In another terminal:
+
+```powershell
+Set-Location 'E:\Assignments\Geofencing & Real-time Alert System\frontend'
+npm ci
+npm run dev
+```
+
+Vite serves the frontend on its local development port and proxies `/api` and
+`/ws` to the backend on port 8080. Open the Vite URL shown in the terminal and
+sign in with `AUTH_USERNAME` and `AUTH_PASSWORD`. The backend `/health`
+endpoint is liveness; `/ready` checks database readiness.
+
+## Run the local Compose deployment
+
+After preserving the existing root `.env` and adding the auth values and
+`DATABASE_URL_DOCKER`, build and start the application:
+
+```powershell
+Set-Location 'E:\Assignments\Geofencing & Real-time Alert System'
+docker compose config --quiet
+docker compose up --build -d
+docker compose ps
+```
+
+Open `http://127.0.0.1:8081`. The frontend proxy sends `/api/*` to the Go API
+and forwards `/ws/*` with WebSocket upgrades. PostgreSQL remains the original
+Compose service and uses the existing `postgres_data` named volume. Do not run
+`docker compose down -v`, delete the volume, or use the Compose stack against
+production data. Stop containers without removing data with
+`docker compose down`.
+
+The local Compose stack is loopback-only and uses HTTP. For deployment, put a
+TLS-enabled load balancer or ingress in front of the frontend proxy, preserve
+the `/api` and `/ws` routes and upgrade headers, and set
+`AUTH_COOKIE_SECURE=true`. Do not publish the Go service directly. For a remote
+database, use a private network and TLS certificate verification, such as
+`sslmode=verify-full` with the provider's CA; never disable TLS for a public or
+shared database.
+
+## Authentication/API smoke checks
+
+`POST /auth/login` takes JSON `username` and `password`, then returns an
+HttpOnly session cookie. These commands assume the Compose frontend on port
+8081, which proxies `/api` to the backend. For a direct Go backend run, use
+port 8080 and remove the `/api` prefix. PowerShell's web session keeps the
+HttpOnly cookie in memory and does not put credentials in a URL:
+
+```powershell
+$loginBody = @{ username = $env:AUTH_USERNAME; password = $env:AUTH_PASSWORD } |
+    ConvertTo-Json -Compress
+$login = Invoke-RestMethod -Uri 'http://127.0.0.1:8081/api/auth/login' `
+    -Method Post -ContentType 'application/json' -Body $loginBody `
+    -SessionVariable mapupSession
+if ($login.status -ne 'authenticated') { throw 'Login failed' }
+'Login HTTP 200'
+
+$anonymousSession = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+try {
+    Invoke-RestMethod -Uri 'http://127.0.0.1:8081/api/geofences' `
+        -WebSession $anonymousSession -ErrorAction Stop | Out-Null
+    throw 'Unauthenticated request unexpectedly succeeded'
+}
+catch {
+    if (-not $_.Exception.Response -or
+        [int]$_.Exception.Response.StatusCode -ne 401) { throw }
+    'Unauthenticated request HTTP 401'
+}
+Invoke-RestMethod -Uri 'http://127.0.0.1:8081/api/geofences' `
+    -WebSession $mapupSession | Out-Null
+'Authenticated request HTTP 200'
+$logout = Invoke-RestMethod -Uri 'http://127.0.0.1:8081/api/auth/logout' `
+    -Method Post -WebSession $mapupSession
+if ($logout.status -ne 'logged_out') { throw 'Logout failed' }
+'Logout HTTP 200'
+```
+
+The unauthenticated geofence request should return `401` with `time_ns`;
+the authenticated request should return `200`. The session cookie stays in
+PowerShell memory and is discarded when the session ends. The browser client
+logs in through the same-origin proxy and the browser automatically
+authenticates the WebSocket handshake and reconnections with the cookie.
+
+The repeatable demo is additive and intentionally creates two transition
+records on each full run:
+
+```powershell
+Set-Location 'E:\Assignments\Geofencing & Real-time Alert System\backend'
+go run ./cmd/demo -seed-only
+go run ./cmd/demo
+```
+
+Do not run the demo against production data.
+
+## Verification commands
+
+```powershell
+Set-Location 'E:\Assignments\Geofencing & Real-time Alert System\backend'
+go test ./...
+go vet ./...
+go build ./...
+
+Set-Location 'E:\Assignments\Geofencing & Real-time Alert System\frontend'
+npm run test
+npm run lint
+npm run build
+```
+
+The demo reads `AUTH_USERNAME` and `AUTH_PASSWORD` from the process environment
+and authenticates its REST and WebSocket clients. Each full run adds two
+transition records; never run it against production data.
+
+PostGIS integration tests create and clean up fixture rows. `TEST_DATABASE_URL`
+must point to a dedicated disposable PostGIS database/container, never the
+normal development database. The test fixtures drop their own uniquely named
+temporary database when the test completes.
+
+## API routes
+
+- `POST /auth/login`, `GET /auth/session`, `POST /auth/logout`
+- `POST`, `GET /geofences`
+- `POST`, `GET /vehicles`
+- `POST /vehicles/location`
+- `GET /vehicles/location/{vehicle_id}`
+- `POST /alerts/configure`, `GET /alerts` (configured rules)
+- `GET /violations/history`
+- WebSocket `/ws/alerts`
+
+REST responses include `time_ns`. The API accepts geofence coordinate pairs
+as `[latitude, longitude]`; PostGIS stores geometry in longitude/latitude X/Y
+order. Location updates serialize per vehicle using a transaction advisory
+lock. Older timestamped reports are accepted and state is processed in
+arrival order.
+
+The endpoint contract and request/response examples are documented in the
+[README API section](./README.md#-api-endpoints). Every REST response,
+including authentication and framework errors, includes `time_ns`.
+
+## Demo/video outline (30–45 minutes)
+
+1. **Working product demo (10–12 min):** sign in, show all six pages, create a
+   geofence and vehicle, configure an alert rule, update a location outside,
+   enter, repeat inside, and exit. Show both live alerts, configured rules,
+   violation filters/order, and local Compose status.
+2. **Architecture walkthrough (12–18 min):** trace a React request through
+   Nginx and Gin to the restricted PostGIS role; show input validation,
+   coordinate order, boundary-inclusive containment, transition persistence,
+   alert dispatch after commit, signed cookie auth, and WebSocket hub/reconnect.
+3. **Trade-offs and roadmap (10–15 min):** explain the single operator account,
+   cookie and same-origin/TLS assumptions, current database/query limits,
+   scaling options (partitioning, spatial indexes, queues, pagination), and
+   practical next steps. Be explicit about what is not deployed/submitted.
+
+Use OBS, Loom, YouTube/Vimeo unlisted, or shared Google Drive. Add the actual
+video link to the README only after recording and uploading it.
+
+## Interview preparation
+
+- Be able to trace a location update from React forms through Axios, Nginx,
+  Gin validation, the service/repository transaction, PostGIS containment,
+  state comparison, committed violation/alert rows, and WebSocket delivery.
+- Explain `[latitude, longitude]` API input versus PostGIS longitude/latitude
+  geometry, and why boundary points are treated as inside.
+- Explain per-vehicle advisory locking, idempotent transition detection,
+  async alert dispatch, and how the WebSocket hub isolates slow clients.
+- Discuss the one-user assessment auth model, HMAC-signed HttpOnly cookie,
+  SameSite behavior, TLS termination, and why cookies are kept out of URLs.
+- Be candid about limits: no individual accounts/roles, no public deployment,
+  and scope for pagination, multi-instance pub/sub, rate limiting, and metrics.
+
+## Submission checklist
+
+- [ ] Keep the GitHub repository **private**.
+- [ ] Add these required collaborators: `vedantp@mapup.ai`,
+  `ajayap@mapup.ai`, `jyotis@mapup.ai`, `tanishqs@mapup.ai`,
+  `naveenn@mapup.ai`, `asijitp@mapup.ai`, `dewanshp@mapup.ai`,
+  `karkuvelpandip@mapup.ai`, and `parask@mapup.ai`.
+- [ ] Build and push the backend image to Docker Hub; add the image reference
+  to the README after it exists.
+- [ ] Deploy the backend and configure its database/auth secrets and TLS.
+- [ ] Deploy the frontend with same-origin `/api` and `/ws` routing or an
+  explicitly configured, credential-safe HTTPS origin.
+- [ ] Record and upload the 30–45 minute demo; add its actual link to README.
+- [ ] Complete the Google Form from the assignment email.
+- [ ] Verify collaborator access, deployed URLs, image pullability, and login.
+
+These are external actions and have not been completed from this workspace.

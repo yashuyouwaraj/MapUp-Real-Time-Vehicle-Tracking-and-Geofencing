@@ -25,7 +25,19 @@ export const apiBaseURL = (import.meta.env.VITE_API_BASE_URL ?? '/api').replace(
 export const apiClient = axios.create({
   baseURL: apiBaseURL,
   timeout: 12_000,
+  withCredentials: true,
   headers: { 'Content-Type': 'application/json' },
+})
+
+apiClient.interceptors.response.use(undefined, (error: unknown) => {
+  if (
+    axios.isAxiosError(error) &&
+    error.response?.status === 401 &&
+    !error.config?.url?.startsWith('/auth/')
+  ) {
+    window.dispatchEvent(new Event('mapup:unauthorized'))
+  }
+  return Promise.reject(error)
 })
 
 export function getErrorMessage(error: unknown): string {
@@ -74,6 +86,13 @@ function isRetryableGetError(error: unknown): boolean {
 }
 
 export const api = {
+  session: () => getOnce('/auth/session', undefined, () =>
+    apiClient.get<{ authenticated: boolean; time_ns: string }>('/auth/session').then(({ data }) => data)),
+  login: (username: string, password: string) =>
+    apiClient.post<{ status: string; time_ns: string }>('/auth/login', { username, password })
+      .then(({ data }) => data),
+  logout: () =>
+    apiClient.post<{ status: string; time_ns: string }>('/auth/logout').then(({ data }) => data),
   health: () => getOnce('/health', undefined, () =>
     apiClient.get<TimedResponse & { status: string; message: string }>('/health').then(({ data }) => data)),
   readiness: () => getOnce('/ready', undefined, () =>

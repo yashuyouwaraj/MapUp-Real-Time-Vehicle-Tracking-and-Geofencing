@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"net/http/cookiejar"
 )
 
 const (
@@ -140,6 +141,16 @@ func run() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
+	username := os.Getenv("AUTH_USERNAME")
+	password := os.Getenv("AUTH_PASSWORD")
+	if username == "" || password == "" {
+		return errors.New("AUTH_USERNAME and AUTH_PASSWORD are required for the demo")
+	}
+	if err := client.login(ctx, username, password); err != nil {
+		return fmt.Errorf("authenticate demo client: %w", err)
+	}
+	fmt.Println("API authentication: HTTP 200")
+
 	if _, err := client.request(ctx, http.MethodGet, "/ready", nil, nil, nil); err != nil {
 		return fmt.Errorf("API readiness check: %w", err)
 	}
@@ -262,10 +273,39 @@ func newAPI(rawURL string) (*api, error) {
 		return nil, errors.New("API base URL must be an HTTP(S) origin without credentials, query, or fragment")
 	}
 	parsed.Path = strings.TrimRight(parsed.Path, "/")
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		return nil, fmt.Errorf("create API cookie jar: %w", err)
+	}
 	return &api{
 		baseURL: parsed,
-		client:  &http.Client{Timeout: 10 * time.Second},
+		client:  &http.Client{Timeout: 10 * time.Second, Jar: jar},
 	}, nil
+}
+
+func (a *api) login(ctx context.Context, username, password string) error {
+	var response struct {
+		Status string `json:"status"`
+	}
+	status, err := a.request(ctx, http.MethodPost, "/auth/login", nil, map[string]string{
+		"username": username,
+		"password": password,
+	}, &response)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK || response.Status != "authenticated" {
+		return fmt.Errorf("unexpected login response (HTTP %d)", status)
+	}
+	return nil
+}
+
+func (a *api) websocketCookies() http.Header {
+	headers := make(http.Header)
+	for _, cookie := range a.client.Jar.Cookies(a.baseURL) {
+		headers.Add("Cookie", cookie.Name+"="+cookie.Value)
+	}
+	return headers
 }
 
 func (a *api) request(ctx context.Context, method, path string, query url.Values, body, result any) (int, error) {
@@ -503,7 +543,7 @@ func runWorkflow(ctx context.Context, client *api, demoVehicle *vehicle, demoGeo
 		}
 	}
 
-	connection, response, err := dialWebSocket(ctx, client.baseURL)
+	connection, response, err := dialWebSocket(ctx, client.baseURL, client.websocketCookies())
 	if err != nil {
 		return fmt.Errorf("connect WebSocket /ws/alerts: %w", err)
 	}
@@ -723,7 +763,7 @@ func waitForHistoryCount(ctx context.Context, client *api, vehicleID, geofenceID
 	}
 }
 
-func dialWebSocket(ctx context.Context, baseURL *url.URL) (*websocket.Conn, *http.Response, error) {
+func dialWebSocket(ctx context.Context, baseURL *url.URL, headers http.Header) (*websocket.Conn, *http.Response, error) {
 	endpoint := *baseURL
 	if endpoint.Scheme == "https" {
 		endpoint.Scheme = "wss"
@@ -731,7 +771,7 @@ func dialWebSocket(ctx context.Context, baseURL *url.URL) (*websocket.Conn, *htt
 		endpoint.Scheme = "ws"
 	}
 	endpoint.Path = strings.TrimRight(endpoint.Path, "/") + "/ws/alerts"
-	connection, response, err := websocket.DefaultDialer.DialContext(ctx, endpoint.String(), nil)
+	connection, response, err := websocket.DefaultDialer.DialContext(ctx, endpoint.String(), headers)
 	if err != nil {
 		return nil, response, err
 	}

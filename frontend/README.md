@@ -21,7 +21,11 @@ By default, Vite proxies `/api/*` to `http://127.0.0.1:8080/*` and `/ws/*` to th
 - `VITE_API_BASE_URL`: REST API base URL. Defaults to `/api`, which is rewritten by the development proxy. For a deployed frontend, configure same-origin routing for `/api` and `/ws/alerts`, or set this to the backend's absolute API origin.
 - `VITE_DEV_PROXY_TARGET`: backend origin used by Vite's development proxy. Defaults to `http://127.0.0.1:8080`.
 
-The WebSocket client connects to `/ws/alerts` on the configured API host (or current origin for a relative API base). Production deployments should route that WebSocket path to the Go service. The current backend does not enable cross-origin REST requests, so production should use a same-origin reverse proxy; a directly cross-origin `VITE_API_BASE_URL` requires separately enabling CORS on the backend.
+The login flow stores no credential or token in browser storage. The Go API
+sets an HttpOnly, SameSite session cookie, which the browser sends with
+same-origin REST and WebSocket connections. Production must route `/api` and
+`/ws/alerts` through the same origin; the backend intentionally does not enable
+cross-origin REST requests.
 
 The frontend marks the API online only when `GET /ready` succeeds. Transient
 REST GET failures are retried twice with increasing delays; readiness checks

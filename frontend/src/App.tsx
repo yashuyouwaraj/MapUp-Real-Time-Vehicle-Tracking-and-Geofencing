@@ -18,7 +18,9 @@ import {
 import { ThemeProvider, useThemeMode } from './contexts/ThemeContext'
 import { AppDataProvider, useAppData } from './contexts/AppDataContext'
 import { WebSocketProvider, useWebSocket } from './contexts/WebSocketContext'
+import { AuthProvider, useAuth } from './contexts/AuthContext'
 import { AppShell } from './layouts/AppShell'
+import { LoginPage } from './pages/LoginPage'
 import { api } from './api/client'
 
 const OverviewPage = lazy(() => import('./pages/OverviewPage'))
@@ -31,14 +33,33 @@ const ViolationsPage = lazy(() => import('./pages/ViolationsPage'))
 export default function App() {
   return (
     <ThemeProvider>
-      <AppDataProvider>
-        <WebSocketProvider>
-          <BrowserRouter>
-            <Application />
-          </BrowserRouter>
-        </WebSocketProvider>
-      </AppDataProvider>
+      <BrowserRouter>
+        <AuthProvider>
+          <AuthenticationGate />
+        </AuthProvider>
+      </BrowserRouter>
     </ThemeProvider>
+  )
+}
+
+function AuthenticationGate() {
+  const auth = useAuth()
+  if (auth.status === 'loading') return <PageLoading />
+  if (auth.status !== 'authenticated') {
+    return (
+      <LoginPage
+        unavailable={auth.status === 'unavailable'}
+        onLogin={auth.login}
+        onRetry={auth.checkSession}
+      />
+    )
+  }
+  return (
+    <AppDataProvider>
+      <WebSocketProvider>
+        <Application />
+      </WebSocketProvider>
+    </AppDataProvider>
   )
 }
 
@@ -57,6 +78,7 @@ function Application() {
   const { mode, toggleMode } = useThemeMode()
   const { alerts, apiStatus, setApiStatus } = useAppData()
   const { status } = useWebSocket()
+  const { logout } = useAuth()
   const [snackbarAlert, setSnackbarAlert] = useState<string | null>(null)
 
   useEffect(() => {
@@ -104,6 +126,7 @@ function Application() {
       onThemeToggle={toggleMode}
       websocketStatus={status}
       apiOnline={apiStatus === 'online'}
+      onLogout={() => void logout()}
     >
       <Suspense fallback={<PageLoading />}>
         <Routes>
