@@ -6,27 +6,24 @@ creates the application tables and indexes. The schema migration intentionally
 does not use `IF NOT EXISTS`, so accidental reapplication fails instead of
 silently hiding a partially applied migration.
 
-For local development, create or update the ignored root `.env` with separate
-administrative and runtime credentials, then run `docker compose up -d postgres`
-from the repository root. The database is published on `127.0.0.1:5433`.
-`POSTGRES_USER=mapup` is the Compose/migration administrator; the backend
-`DATABASE_URL` should use the restricted `mapup_app` role after it is provisioned.
-See the repository [SETUP.md](../../SETUP.md) for role creation, grants, password
-configuration, and backend startup.
-The Compose health check verifies that the configured database role can run a
-query; a healthy server socket alone does not confirm that the configured
-credentials match an existing database volume. Changing `POSTGRES_USER` or
-`POSTGRES_PASSWORD` does not update the administrator credentials in an already
-initialized volume. Keep those settings consistent for administrative Compose
-operations; configure the backend `DATABASE_URL` separately for `mapup_app`.
-Do not remove the volume to resolve a credential mismatch.
+The Compose file mounts migrations 001–003 and fresh-database role/password
+setup scripts into PostgreSQL's `/docker-entrypoint-initdb.d` directory. On an
+empty data directory the scripts run once, in this order: PostGIS, application
+schema, `mapup_app` role and base grants, the `alert_rules.status` column-only
+UPDATE grant, then password setup and enabling the role's login.
+`POSTGRES_USER=mapup` is the initialization/admin role; the backend connects as
+the restricted `mapup_app` role. The password is supplied to psql's
+`\password` command via stdin; psql sends a SCRAM verifier rather than the
+cleartext password in SQL. The password is not a psql command-line argument.
+See the repository [SETUP.md](../../SETUP.md) for a clean-clone procedure and
+existing-volume guidance.
 
-The Compose file mounts both migrations into PostgreSQL's
-`/docker-entrypoint-initdb.d` directory. The official image runs these scripts
-only when initializing an empty data directory. Starting Compose against an
-existing volume will not apply a newly added migration and does not reset or
-modify that volume. To update an existing database, apply unapplied numbered
-files manually, for example:
+The official image runs these scripts only when initializing an empty data
+directory. Starting Compose against an existing volume does not apply new
+migrations, change role passwords, or otherwise rerun initialization. Do not
+remove the volume to resolve a credential mismatch. To update an existing
+database, inspect which numbered migrations have already run and apply only
+unapplied files administratively, for example:
 
 ```powershell
 Get-Content -Raw backend\migrations\002_application_schema.sql |

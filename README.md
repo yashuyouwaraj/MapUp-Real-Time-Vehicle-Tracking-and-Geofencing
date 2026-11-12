@@ -190,22 +190,30 @@ local environment. The application does not provide a default password. Press
 ### Docker Compose
 
 The Compose stack includes PostgreSQL/PostGIS, the Go API, and the Nginx-served
-React build. Configure the existing root `.env` as described in
-[SETUP.md](./SETUP.md), then run from the repository root:
+React build. On a clean clone, copy `.env.example` to `.env` (do not overwrite
+an existing `.env`), replace the placeholder credentials and secrets, and run
+from the repository root:
 
 ```powershell
-docker compose config --quiet
-docker compose up --build -d
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+docker-compose up -d --build
 docker compose ps
 ```
 
+`mapup` initializes PostgreSQL and `mapup_app` is the restricted backend
+account. A fresh volume automatically runs PostGIS, the three ordered
+migrations, the restricted role/grants, and secure password setup; subsequent
+startups skip all initialization scripts and do not rotate credentials. The
+backend connects to `postgres:5432` inside Compose. PostgreSQL is published
+only on `127.0.0.1:${POSTGRES_HOST_PORT:-5433}`; set `POSTGRES_HOST_PORT=5434`
+if the default host port is occupied, and update the direct-run `DATABASE_URL`
+port accordingly. `DATABASE_URL_DOCKER` remains on `postgres:5432`.
+
 Open <http://127.0.0.1:8081> and sign in using the configured operator
-credentials. The backend is internal to the Compose network; the frontend
-proxy routes `/api/*` and `/ws/*`. PostgreSQL is published only on
-`127.0.0.1:5433` and uses the named `postgres_data` volume. Do not use
-`docker compose down -v` on a database whose data must be retained. Use
-`docker compose stop` to stop the stack without removing its containers or
-volume.
+credentials. The frontend proxy routes `/api/*` and `/ws/*`. See
+[SETUP.md](./SETUP.md) for credential encoding, health checks, troubleshooting,
+and existing-volume migration or repair. Do not use `docker compose down -v`
+on a database whose data must be retained.
 
 ## How geofencing works
 

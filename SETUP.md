@@ -13,68 +13,71 @@ default; the API has no published host port.
 
 ## Database and runtime role
 
-The root `.env` is local-only and ignored by Git. Do not overwrite an existing
-`.env`. For a new environment, copy `.env.example` and set distinct strong
-values for the administrative `POSTGRES_PASSWORD` and runtime password in
-`DATABASE_URL`. Compose initializes `POSTGRES_USER` only for a new database
-volume; changing those variables does not change credentials in an existing
-volume.
+For a clean clone, initialize the entire stack without entering SQL manually:
 
-Start the database and wait for its health check:
+1. Clone the repository and change into its root directory.
+2. Copy the example file only if no local `.env` already exists:
 
-```powershell
-docker compose up -d postgres
-docker compose ps
-```
+   ```powershell
+   if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+   ```
 
-Apply migrations administratively. For an existing installation, inspect
-which numbered migrations have already run before applying any migration.
-Do not delete or recreate the database volume to fix a connection problem.
+3. Edit `.env` and replace all example passwords and secrets. Keep
+   `POSTGRES_USER=mapup` as the initialization/admin account. Set a different
+   strong `POSTGRES_APP_PASSWORD` for the restricted runtime role, and use that
+   same password in `DATABASE_URL` and `DATABASE_URL_DOCKER`. `DATABASE_URL`
+   uses `127.0.0.1` for direct local backend runs; `DATABASE_URL_DOCKER` must
+   use `postgres:5432` for the Compose backend.
+4. Start and build the stack:
 
-Create the runtime login using the administrative connection. The statements
-are repeatable for this role; inspect an existing role and ownership before
-reconciling it:
+   ```powershell
+   docker-compose up -d --build
+   ```
 
-```powershell
-docker compose exec postgres psql -X -v ON_ERROR_STOP=1 -U mapup -d geofencing
-```
+   With the Compose v2 plugin, the equivalent is
+   `docker compose up -d --build`.
+5. Wait until `postgres`, `backend`, and `frontend` report `healthy`:
 
-At the `psql` prompt, run:
+   ```powershell
+   docker-compose ps
+   ```
 
-```sql
-BEGIN;
-DO $role$
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mapup_app') THEN
-        CREATE ROLE mapup_app NOLOGIN;
-    END IF;
-END
-$role$;
-ALTER ROLE mapup_app LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE
-    NOREPLICATION NOBYPASSRLS;
-GRANT CONNECT ON DATABASE geofencing TO mapup_app;
-GRANT USAGE ON SCHEMA public TO mapup_app;
-GRANT SELECT, INSERT ON TABLE
-    public.geofences,
-    public.vehicles,
-    public.vehicle_locations,
-    public.alert_rules,
-    public.violations
-TO mapup_app;
-GRANT UPDATE (status) ON TABLE public.alert_rules TO mapup_app;
-GRANT SELECT, INSERT, UPDATE ON TABLE
-    public.vehicle_geofence_states,
-    public.alerts
-TO mapup_app;
-COMMIT;
-\password mapup_app
-```
+6. Open <http://127.0.0.1:8081> (or the configured frontend port) and sign in
+   with `AUTH_USERNAME` and `AUTH_PASSWORD`.
+7. If a service is unhealthy, inspect its logs:
 
-Enter the new password twice at the secure `psql` prompt. Do not put it in SQL
-files, shell history, terminal output, or source control. Update only the
-`DATABASE_URL` setting in the ignored root `.env`, URL-encoding the password.
-Leave `POSTGRES_USER=mapup` and the Compose initialization credentials as the
-administrative account.
+   ```powershell
+   docker-compose logs --tail=100 postgres backend frontend
+   ```
+
+On the **first startup with a genuinely fresh volume**, PostgreSQL runs the
+init scripts once in order: `001_enable_postgis.sql`,
+`002_application_schema.sql`, the `mapup_app` role and base grants,
+`003_alert_rule_status_permission.sql`, then
+`004_set_app_password.sh`. The role is created as `NOLOGIN`; the final script
+passes the cleartext password to psql's `\password` prompt through stdin.
+psql sends a SCRAM verifier rather than the cleartext in SQL; the password is
+not a psql command-line argument. The script then enables `LOGIN`. The
+resulting attributes are `LOGIN`, `NOINHERIT`, `NOSUPERUSER`, `NOCREATEDB`,
+`NOCREATEROLE`, `NOREPLICATION`, and `NOBYPASSRLS`. The backend connects as
+this restricted role, never as `mapup`. The grants provide only the
+database/schema access and table/column operations the application uses; there
+is no ownership, DDL, table-wide UPDATE on `alert_rules`, DELETE, or sequence
+grant.
+
+On **normal subsequent startup with the same volume**, PostgreSQL skips every
+`/docker-entrypoint-initdb.d` script. Updating `POSTGRES_PASSWORD` or
+`POSTGRES_APP_PASSWORD` in `.env` does not change a password already stored in
+that database. Do not delete the volume or expect init scripts to repair it.
+If an **existing volume needs migration or credential repair**, inspect its
+schema and roles first, back it up, and apply only outstanding numbered
+migrations and carefully reviewed administrator-side role/grant/password
+changes. Update both the runtime URL and `POSTGRES_APP_PASSWORD` to match after
+an intentional password change. The new-clone path does not need these manual
+repair steps.
+
+The root `.env` is local-only and ignored by Git. Never overwrite an existing
+`.env` as part of setup.
 
 The runtime role must not own the database, schema, tables, or run migrations.
 It has no schema `CREATE`, table `DELETE`/`TRUNCATE`, `UPDATE` on `vehicles`,
@@ -85,12 +88,13 @@ privileges unless their owner and scope are deliberately reviewed.
 
 ## Authentication and environment configuration
 
-The backend requires these environment variables at startup:
+Compose and the backend use these environment variables:
 
 | Variable | Purpose |
 | --- | --- |
 | `DATABASE_URL` | Restricted `mapup_app` connection for direct local backend runs |
 | `DATABASE_URL_DOCKER` | Same restricted account, using Compose host `postgres:5432` |
+| `POSTGRES_APP_PASSWORD` | Raw `mapup_app` password used only during fresh-volume initialization |
 | `AUTH_USERNAME` | Single assessment operator login name |
 | `AUTH_PASSWORD` | Operator password |
 | `AUTH_SECRET` | Random session-signing secret, at least 32 bytes |
@@ -101,12 +105,13 @@ The backend requires these environment variables at startup:
 | `REQUEST_TIMEOUT` | REST handler timeout; defaults to `15s` |
 | `LOCATION_RATE_LIMIT_MAX` | Maximum location updates per window; defaults to `120` |
 | `LOCATION_RATE_LIMIT_WINDOW` | Per-process location update window; defaults to `1m` |
-| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Existing Compose database initialization/admin settings |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Compose initialization/admin role, password, and database name |
+| `POSTGRES_HOST_PORT` | Loopback host port for PostgreSQL; defaults to `5433`, container port stays `5432` |
 | `FRONTEND_PORT` | Loopback port for the Compose frontend; defaults to `8081` |
 
-Use the ignored root `.env` for Compose configuration. Preserve its existing
-database values and add the authentication values; do not overwrite or commit
-it. Generate a unique `AUTH_SECRET` locally, for example:
+The `.env.example` file contains all Compose settings and safe placeholders,
+not usable credentials. Replace them before starting and never commit `.env`.
+Generate a unique `AUTH_SECRET` locally, for example:
 
 ```powershell
 python -c "import secrets; print(secrets.token_urlsafe(48))"
@@ -114,10 +119,17 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"
 
 Keep the generated value private and set it only in the environment or ignored
 local configuration. Set a distinct strong `AUTH_PASSWORD`; the example
-values in `.env.example` are placeholders. If the database password contains
-URL-reserved characters, percent-encode it in each database URL. `DATABASE_URL`
-uses `127.0.0.1:5433` for direct runs; `DATABASE_URL_DOCKER` uses
-`postgres:5432` for the Compose backend.
+values in `.env.example` are placeholders. Keep `POSTGRES_APP_PASSWORD` as the
+raw password; percent-encode reserved characters in its username/password URL
+component in both database URLs (for example `@` becomes `%40`, `:` becomes
+`%3A`, and `%` becomes `%25`). Do not URL-encode the raw
+`POSTGRES_APP_PASSWORD`. Compose `.env` quoting/escaping rules apply if a
+password contains `$`, `#`, whitespace, quotes, or backslashes. In particular,
+use single quotes in `.env` for a value containing `$` so Compose does not
+interpolate it; escape a literal single quote as `\'` using Compose's `.env`
+syntax. `DATABASE_URL` uses the local host port, normally `127.0.0.1:5433`;
+set it to your chosen `POSTGRES_HOST_PORT` for direct runs.
+`DATABASE_URL_DOCKER` always uses `postgres:5432`, regardless of the host port.
 
 Authentication uses one configured username/password and an eight-hour HMAC
 signed session cookie. Login credentials are not stored in browser storage.
@@ -213,29 +225,40 @@ Press **Ctrl+C** in each terminal to stop that server.
   deliberately update the corresponding local configuration. The frontend
   refuses to silently switch away from Vite's configured/default port.
 
-For the production-style local Docker workflow, including the existing
-PostgreSQL Compose service and named volume, see [Run the local Compose
-deployment](#run-the-local-compose-deployment). Do not use `docker compose
-down -v` on the persistent database.
+For clean-clone Docker startup, existing-volume behavior, and health checks,
+see [Run the local Compose deployment](#run-the-local-compose-deployment). Do
+not use `docker compose down -v` on a database whose data must be retained.
 
 ## Run the local Compose deployment
 
-After preserving the existing root `.env` and adding the auth values and
-`DATABASE_URL_DOCKER`, build and start the application:
+For a fresh clone, follow the seven steps under
+[Database and runtime role](#database-and-runtime-role), then build and start
+the application:
 
 ```powershell
 Set-Location 'E:\Assignments\Geofencing & Real-time Alert System'
 docker compose config --quiet
-docker compose up --build -d
+docker-compose up -d --build
 docker compose ps
 ```
 
-Open `http://127.0.0.1:8081`. The frontend proxy sends `/api/*` to the Go API
-and forwards `/ws/*` with WebSocket upgrades. PostgreSQL remains the original
-Compose service and uses the existing `postgres_data` named volume. Do not run
-`docker compose down -v`, delete the volume, or use the Compose stack against
-production data. Stop containers without removing data with
-`docker compose down`.
+If `.env` does not exist yet, create it with
+`if (-not (Test-Path .env)) { Copy-Item .env.example .env }`, then configure
+the local copy. Open `http://127.0.0.1:8081` (or `FRONTEND_PORT`). The
+frontend proxy sends `/api/*` to the Go API and forwards `/ws/*` with WebSocket upgrades.
+PostgreSQL listens inside Compose on `postgres:5432`, and its host port is
+loopback-only. If host port `5433` is occupied by a local PostgreSQL service,
+set `POSTGRES_HOST_PORT=5434` and use `127.0.0.1:5434` in the direct-run
+`DATABASE_URL`. Do not change `DATABASE_URL_DOCKER`; it remains
+`postgres:5432`.
+
+The first startup creates schema and roles only if the PostgreSQL data
+directory is empty. Restarting or rebuilding with an existing volume preserves
+its database and credentials and skips initialization. For an existing volume
+that predates automatic role provisioning or has missing migrations, perform a
+backup and a deliberate administrator-side migration/role repair; never use
+`docker compose down -v` as routine troubleshooting. Stop the stack without
+removing data with `docker compose stop` or `docker compose down`.
 
 The local Compose stack is loopback-only and uses HTTP. For deployment, put a
 TLS-enabled load balancer or ingress in front of the frontend proxy, preserve
