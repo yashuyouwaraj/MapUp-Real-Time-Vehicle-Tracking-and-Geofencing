@@ -200,14 +200,20 @@ docker-compose up -d --build
 docker compose ps
 ```
 
-`mapup` initializes PostgreSQL and `mapup_app` is the restricted backend
-account. A fresh volume automatically runs PostGIS, the three ordered
-migrations, the restricted role/grants, and secure password setup; subsequent
-startups skip all initialization scripts and do not rotate credentials. The
-backend connects to `postgres:5432` inside Compose. PostgreSQL is published
-only on `127.0.0.1:${POSTGRES_HOST_PORT:-5433}`; set `POSTGRES_HOST_PORT=5434`
-if the default host port is occupied, and update the direct-run `DATABASE_URL`
-port accordingly. `DATABASE_URL_DOCKER` remains on `postgres:5432`.
+`POSTGRES_ADMIN_USER` (default `mapup`) initializes PostgreSQL and `mapup_app`
+is the restricted backend account. Keep `POSTGRES_APP_PASSWORD` identical to
+the password component in both `DATABASE_URL` values. The administrator must
+not be `mapup_app`: PostgreSQL's initdb bootstrap role is an immutable
+superuser and database owner. The legacy `POSTGRES_USER` setting in `.env` is
+ignored by Compose; set `POSTGRES_ADMIN_USER` instead. The example URLs
+interpolate `POSTGRES_APP_PASSWORD` to keep runtime credentials aligned. A
+fresh volume automatically runs PostGIS, the three ordered migrations, the
+restricted role/grants, and secure password setup; subsequent startups skip
+all initialization scripts and do not rotate credentials. The backend
+connects to `postgres:5432` inside Compose. PostgreSQL is published only on
+`127.0.0.1:${POSTGRES_HOST_PORT:-5433}`; set `POSTGRES_HOST_PORT=5434` if the
+default host port is occupied, and update the direct-run `DATABASE_URL` port
+accordingly. `DATABASE_URL_DOCKER` remains on `postgres:5432`.
 
 Open <http://127.0.0.1:8081> and sign in using the configured operator
 credentials. The frontend proxy routes `/api/*` and `/ws/*`. See

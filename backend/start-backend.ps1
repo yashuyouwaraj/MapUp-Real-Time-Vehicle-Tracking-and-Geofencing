@@ -35,7 +35,8 @@ $backendEnvironmentKeys = @(
     'DATABASE_CONNECT_TIMEOUT',
     'REQUEST_TIMEOUT',
     'LOCATION_RATE_LIMIT_MAX',
-    'LOCATION_RATE_LIMIT_WINDOW'
+    'LOCATION_RATE_LIMIT_WINDOW',
+    'POSTGRES_APP_PASSWORD'
 )
 $environmentValues = @{}
 $seenKeys = @{}
@@ -79,8 +80,23 @@ foreach ($requiredKey in @('DATABASE_URL', 'AUTH_USERNAME', 'AUTH_PASSWORD', 'AU
     }
 }
 
+if ($environmentValues['DATABASE_URL'] -match '\$\{POSTGRES_APP_PASSWORD\}') {
+    if (-not $environmentValues.ContainsKey('POSTGRES_APP_PASSWORD') -or
+        [string]::IsNullOrWhiteSpace($environmentValues['POSTGRES_APP_PASSWORD'])) {
+        throw 'DATABASE_URL references POSTGRES_APP_PASSWORD, but the root .env does not define it.'
+    }
+
+    $encodedPassword = [System.Uri]::EscapeDataString($environmentValues['POSTGRES_APP_PASSWORD'])
+    $environmentValues['DATABASE_URL'] = $environmentValues['DATABASE_URL'].Replace(
+        '${POSTGRES_APP_PASSWORD}',
+        $encodedPassword
+    )
+}
+
 foreach ($key in $environmentValues.Keys) {
-    [Environment]::SetEnvironmentVariable($key, $environmentValues[$key], 'Process')
+    if ($key -ne 'POSTGRES_APP_PASSWORD') {
+        [Environment]::SetEnvironmentVariable($key, $environmentValues[$key], 'Process')
+    }
 }
 
 $env:SERVER_HOST = '127.0.0.1'

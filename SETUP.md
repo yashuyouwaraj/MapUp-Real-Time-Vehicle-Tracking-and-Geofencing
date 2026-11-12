@@ -23,11 +23,15 @@ For a clean clone, initialize the entire stack without entering SQL manually:
    ```
 
 3. Edit `.env` and replace all example passwords and secrets. Keep
-   `POSTGRES_USER=mapup` as the initialization/admin account. Set a different
-   strong `POSTGRES_APP_PASSWORD` for the restricted runtime role, and use that
-   same password in `DATABASE_URL` and `DATABASE_URL_DOCKER`. `DATABASE_URL`
-   uses `127.0.0.1` for direct local backend runs; `DATABASE_URL_DOCKER` must
-   use `postgres:5432` for the Compose backend.
+   `POSTGRES_ADMIN_USER=mapup` as the initialization/admin account; it must
+   not be `mapup_app`. Compose uses this setting as the PostgreSQL image's
+   bootstrap `POSTGRES_USER`. A legacy host `.env` setting named
+   `POSTGRES_USER` is ignored. PostgreSQL makes its initdb bootstrap role an
+   immutable superuser and database owner, so it cannot also be the restricted
+   runtime role. Set a strong `POSTGRES_APP_PASSWORD` for the runtime role;
+   the example URLs interpolate that value so both connections stay aligned.
+   `DATABASE_URL` uses `127.0.0.1` for direct local backend runs;
+   `DATABASE_URL_DOCKER` must use `postgres:5432` for the Compose backend.
 4. Start and build the stack:
 
    ```powershell
@@ -56,9 +60,9 @@ init scripts once in order: `001_enable_postgis.sql`,
 `003_alert_rule_status_permission.sql`, then
 `004_set_app_password.sh`. The role is created as `NOLOGIN`; the final script
 passes the cleartext password to psql's `\password` prompt through stdin.
-psql sends a SCRAM verifier rather than the cleartext in SQL; the password is
-not a psql command-line argument. The script then enables `LOGIN`. The
-resulting attributes are `LOGIN`, `NOINHERIT`, `NOSUPERUSER`, `NOCREATEDB`,
+psql sends a SCRAM verifier rather than cleartext in SQL; the password is not
+a psql command-line argument. The script then enables `LOGIN`. The resulting
+runtime attributes are `LOGIN`, `NOINHERIT`, `NOSUPERUSER`, `NOCREATEDB`,
 `NOCREATEROLE`, `NOREPLICATION`, and `NOBYPASSRLS`. The backend connects as
 this restricted role, never as `mapup`. The grants provide only the
 database/schema access and table/column operations the application uses; there
@@ -92,9 +96,9 @@ Compose and the backend use these environment variables:
 
 | Variable | Purpose |
 | --- | --- |
-| `DATABASE_URL` | Restricted `mapup_app` connection for direct local backend runs |
-| `DATABASE_URL_DOCKER` | Same restricted account, using Compose host `postgres:5432` |
-| `POSTGRES_APP_PASSWORD` | Raw `mapup_app` password used only during fresh-volume initialization |
+| `DATABASE_URL` | Restricted `mapup_app` connection for direct local backend runs; `.env.example` derives its password from `POSTGRES_APP_PASSWORD` |
+| `DATABASE_URL_DOCKER` | Same restricted account and password, using Compose host `postgres:5432` |
+| `POSTGRES_APP_PASSWORD` | Raw `mapup_app` password used during fresh-volume initialization and interpolated into both database URLs |
 | `AUTH_USERNAME` | Single assessment operator login name |
 | `AUTH_PASSWORD` | Operator password |
 | `AUTH_SECRET` | Random session-signing secret, at least 32 bytes |
@@ -105,7 +109,8 @@ Compose and the backend use these environment variables:
 | `REQUEST_TIMEOUT` | REST handler timeout; defaults to `15s` |
 | `LOCATION_RATE_LIMIT_MAX` | Maximum location updates per window; defaults to `120` |
 | `LOCATION_RATE_LIMIT_WINDOW` | Per-process location update window; defaults to `1m` |
-| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Compose initialization/admin role, password, and database name |
+| `POSTGRES_ADMIN_USER` | PostgreSQL bootstrap/admin role; defaults to `mapup` and must not be `mapup_app` |
+| `POSTGRES_PASSWORD`, `POSTGRES_DB` | Administrator password and database name |
 | `POSTGRES_HOST_PORT` | Loopback host port for PostgreSQL; defaults to `5433`, container port stays `5432` |
 | `FRONTEND_PORT` | Loopback port for the Compose frontend; defaults to `8081` |
 
@@ -117,18 +122,19 @@ Generate a unique `AUTH_SECRET` locally, for example:
 python -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
-Keep the generated value private and set it only in the environment or ignored
-local configuration. Set a distinct strong `AUTH_PASSWORD`; the example
-values in `.env.example` are placeholders. Keep `POSTGRES_APP_PASSWORD` as the
-raw password; percent-encode reserved characters in its username/password URL
-component in both database URLs (for example `@` becomes `%40`, `:` becomes
-`%3A`, and `%` becomes `%25`). Do not URL-encode the raw
-`POSTGRES_APP_PASSWORD`. Compose `.env` quoting/escaping rules apply if a
-password contains `$`, `#`, whitespace, quotes, or backslashes. In particular,
-use single quotes in `.env` for a value containing `$` so Compose does not
-interpolate it; escape a literal single quote as `\'` using Compose's `.env`
-syntax. `DATABASE_URL` uses the local host port, normally `127.0.0.1:5433`;
-set it to your chosen `POSTGRES_HOST_PORT` for direct runs.
+Keep the generated value private in the ignored local `.env`. Generate a
+URL-safe runtime password, for example:
+
+```powershell
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+Set that value only in `POSTGRES_APP_PASSWORD`; the example `.env` interpolates
+it into both database URLs so the stored password and connection credentials
+stay aligned. Set a distinct strong `AUTH_PASSWORD`; the example values in
+`.env.example` are placeholders. Do not copy the password into SQL, shell
+arguments, or logs. `DATABASE_URL` uses the local host port, normally
+`127.0.0.1:5433`; set it to your chosen `POSTGRES_HOST_PORT` for direct runs.
 `DATABASE_URL_DOCKER` always uses `postgres:5432`, regardless of the host port.
 
 Authentication uses one configured username/password and an eight-hour HMAC

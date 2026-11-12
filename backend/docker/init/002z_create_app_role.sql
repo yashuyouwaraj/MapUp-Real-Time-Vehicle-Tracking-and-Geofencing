@@ -1,6 +1,24 @@
 \getenv database_name POSTGRES_DB
 
-CREATE ROLE mapup_app
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1
+        FROM pg_roles
+        WHERE rolname = 'mapup_app'
+          AND rolsuper
+    ) THEN
+        RAISE EXCEPTION
+            'mapup_app cannot be the PostgreSQL bootstrap administrator; set POSTGRES_ADMIN_USER to mapup or another administrator role';
+    END IF;
+END
+$$;
+
+SELECT 'CREATE ROLE mapup_app NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS'
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mapup_app')
+\gexec
+
+ALTER ROLE mapup_app
     NOLOGIN
     NOINHERIT
     NOSUPERUSER

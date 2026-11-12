@@ -9,12 +9,16 @@ silently hiding a partially applied migration.
 The Compose file mounts migrations 001–003 and fresh-database role/password
 setup scripts into PostgreSQL's `/docker-entrypoint-initdb.d` directory. On an
 empty data directory the scripts run once, in this order: PostGIS, application
-schema, `mapup_app` role and base grants, the `alert_rules.status` column-only
-UPDATE grant, then password setup and enabling the role's login.
-`POSTGRES_USER=mapup` is the initialization/admin role; the backend connects as
-the restricted `mapup_app` role. The password is supplied to psql's
-`\password` command via stdin; psql sends a SCRAM verifier rather than the
-cleartext password in SQL. The password is not a psql command-line argument.
+schema, restricted runtime role and base grants, the `alert_rules.status`
+column-only UPDATE grant, then password setup and enabling the role's login.
+`POSTGRES_ADMIN_USER=mapup` is the recommended initialization/admin setting
+and must not be `mapup_app`. Compose passes it to the image as `POSTGRES_USER`;
+any legacy host `.env` setting named `POSTGRES_USER` is ignored. The backend
+connects only as the restricted `mapup_app` role. Both example database URLs
+interpolate `POSTGRES_APP_PASSWORD` as the runtime password. The password is
+supplied to psql's `\password` command via stdin; psql sends a SCRAM verifier
+rather than the cleartext password in SQL. The password is not a psql
+command-line argument.
 See the repository [SETUP.md](../../SETUP.md) for a clean-clone procedure and
 existing-volume guidance.
 
