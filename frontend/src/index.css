@@ -251,9 +251,12 @@ a { color: inherit; }
 .vehicle-position-item:focus-visible { outline: 2px solid var(--map-focus); outline-offset: -2px; }
 .vehicle-position-top { display: flex; justify-content: space-between; align-items: center; }
 .vehicle-position-top .MuiTypography-body2 { font-size: 11px; }
+.vehicle-position-identity { display: flex; min-width: 0; align-items: center; gap: 7px; }
+.vehicle-color-indicator { width: 9px; height: 9px; flex: 0 0 auto; border: 1px solid rgba(255,255,255,.9); border-radius: 50%; box-shadow: 0 0 0 1px var(--map-border); }
+.vehicle-position-top .MuiChip-root { height: 20px; font-size: 9px; }
 .vehicle-position-item .MuiTypography-caption { display: block; margin-top: 3px; font-size: 10px; }
+.vehicle-position-item .vehicle-id-label { overflow: hidden; color: var(--map-muted); text-overflow: ellipsis; white-space: nowrap; font-family: "IBM Plex Mono", Consolas, monospace; }
 .position-detail { font-family: "IBM Plex Mono", Consolas, monospace; font-size: 9px !important; }
-.map-status-pip { width: 7px; height: 7px; background: var(--map-accent); border-radius: 50%; }
 .selected-vehicle-details { display: grid; gap: 7px; }
 .selected-vehicle-details .eyebrow { margin-bottom: 0; font-size: 8px; }
 .selected-vehicle-details .MuiTypography-h3 { font-size: 14px; }
@@ -268,9 +271,23 @@ a { color: inherit; }
 .leaflet-control-zoom a { color: var(--map-text) !important; background: var(--map-surface) !important; border-color: var(--map-border) !important; }
 .leaflet-control-attribution { background: color-mix(in srgb, var(--map-surface) 88%, transparent) !important; color: var(--map-muted) !important; }
 .leaflet-control-attribution a { color: var(--map-primary); }
-.vehicle-marker { background: transparent; border: 0; }
-.vehicle-marker-dot { display: block; width: 18px; height: 18px; border: 3px solid white; border-radius: 50%; background: var(--map-primary); box-shadow: 0 1px 4px rgba(0,0,0,.32); }
-.vehicle-marker.selected .vehicle-marker-dot { width: 22px; height: 22px; margin: -2px; background: var(--map-secondary); box-shadow: 0 0 0 4px color-mix(in srgb, var(--map-secondary) 24%, transparent), 0 1px 4px rgba(0,0,0,.32); }
+.vehicle-marker { display: flex; align-items: center; justify-content: flex-start; overflow: visible; border: 0; background: transparent; }
+.vehicle-marker-content { display: flex; width: max-content; align-items: center; gap: 5px; }
+.vehicle-marker-symbol { position: relative; display: grid; width: 28px; height: 28px; flex: 0 0 auto; place-items: center; border: 2px solid #fff; border-radius: 9px; background: var(--vehicle-color); box-shadow: 0 1px 5px rgba(0,0,0,.35); transition: transform 140ms ease, box-shadow 140ms ease, opacity 140ms ease; }
+.vehicle-marker-symbol svg { width: 17px; height: 17px; fill: none; stroke: #fff; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; }
+.vehicle-marker-status { position: absolute; right: -3px; bottom: -3px; width: 8px; height: 8px; border: 1.5px solid #fff; border-radius: 50%; background: #16a34a; }
+.vehicle-marker.status-inactive .vehicle-marker-symbol { opacity: .68; filter: saturate(.55); }
+.vehicle-marker.status-inactive .vehicle-marker-status { background: #64748b; }
+.vehicle-marker.selected .vehicle-marker-symbol { transform: scale(1.12); box-shadow: 0 0 0 3px color-mix(in srgb, var(--vehicle-color) 42%, transparent), 0 2px 6px rgba(0,0,0,.38); }
+.vehicle-marker-label { max-width: 76px; overflow: hidden; padding: 3px 6px; border: 1px solid var(--map-border); border-radius: 5px; background: var(--map-surface); color: var(--map-text); box-shadow: 0 1px 4px rgba(0,0,0,.2); font: 600 10px "IBM Plex Mono", Consolas, monospace; text-overflow: ellipsis; white-space: nowrap; }
+.vehicle-cluster-marker { display: grid; place-items: center; border: 0; background: transparent; }
+.vehicle-cluster-count { display: grid; width: 36px; height: 36px; place-items: center; border: 3px solid #fff; border-radius: 50%; background: #334155; color: #fff; box-shadow: 0 1px 5px rgba(0,0,0,.35); font: 700 12px Inter, sans-serif; transition: transform 140ms ease; }
+.vehicle-cluster-marker:hover .vehicle-cluster-count { transform: scale(1.08); }
+.vehicle-cluster-popup-list { max-height: 180px; overflow-y: auto; margin-top: 5px; }
+.vehicle-cluster-popup-item { display: grid; grid-template-columns: 8px minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 7px; padding: 4px 0; border-top: 1px solid var(--map-border); }
+.vehicle-cluster-popup-swatch { width: 7px; height: 7px; border-radius: 50%; }
+.vehicle-cluster-popup-item button { overflow: hidden; padding: 2px 0; border: 0; background: transparent; color: var(--map-primary); cursor: pointer; text-align: left; text-overflow: ellipsis; white-space: nowrap; font: inherit; }
+.vehicle-cluster-popup-item span { overflow: hidden; color: var(--map-muted); text-overflow: ellipsis; white-space: nowrap; font: 10px "IBM Plex Mono", Consolas, monospace; }
 .draw-marker { background: transparent; border: 0; }
 .draw-marker span { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--map-primary); color: white; font: 700 10px Inter, sans-serif; border: 2px solid white; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
 .map-empty-overlay { position: absolute; inset: 0; z-index: 500; display: grid; place-items: center; padding: 16px; pointer-events: none; }
@@ -445,6 +462,11 @@ a { color: inherit; }
   .filter-actions { flex-wrap: wrap; }
   .live-alert-row { align-items: flex-start; }
   .live-alert-row > .MuiTypography-caption { text-align: right; max-width: 110px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vehicle-marker-symbol,
+  .vehicle-cluster-count { transition: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

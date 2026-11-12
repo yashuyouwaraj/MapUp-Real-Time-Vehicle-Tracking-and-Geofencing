@@ -19,14 +19,20 @@ vi.mock('../hooks/useApiRecovery', () => ({ useApiRecovery: () => false }))
 vi.mock('../components/MapView', () => ({
   MapView: ({
     geofences = [],
+    selectedVehicleID,
+    centerVehicleRequest,
     onGeofenceSelect,
     onMapClick,
   }: {
     geofences?: Geofence[]
+    selectedVehicleID?: string
+    centerVehicleRequest?: number
     onGeofenceSelect?: (geofence: Geofence) => void
     onMapClick?: (coordinate: [number, number]) => void
   }) => (
     <div>
+      <span data-testid="selected-map-vehicle">{selectedVehicleID}</span>
+      <span data-testid="map-center-request">{centerVehicleRequest}</span>
       {geofences.map((geofence) => (
         <button
           type="button"
@@ -72,6 +78,12 @@ const vehicle: Vehicle = {
   created_at: '2025-01-15T10:00:00Z',
   current_location: null,
   current_geofences: [],
+}
+const secondVehicle: Vehicle = {
+  ...vehicle,
+  id: 'veh-2',
+  vehicle_number: 'KA-02-CD-5678',
+  status: 'inactive',
 }
 
 const firstGeofence: Geofence = {
@@ -125,6 +137,20 @@ beforeEach(() => {
 })
 
 describe('TrackingPage map selection', () => {
+  it('synchronizes vehicle-list selection with the selected map marker', async () => {
+    vi.mocked(api.vehicles).mockResolvedValue({
+      vehicles: [vehicle, secondVehicle],
+      time_ns: '1',
+    })
+    render(<TrackingPage />)
+
+    fireEvent.click(await screen.findByRole('button', { name: /KA-02-CD-5678/ }))
+
+    expect(screen.getByTestId('selected-map-vehicle').textContent).toBe(secondVehicle.id)
+    expect(screen.getByTestId('map-center-request').textContent).toBe('1')
+    expect(screen.getByRole('button', { name: /KA-02-CD-5678/ }).className).toContain('selected')
+  })
+
   it('shows the clicked geofence details and switches them when another is selected', async () => {
     render(<TrackingPage />)
 

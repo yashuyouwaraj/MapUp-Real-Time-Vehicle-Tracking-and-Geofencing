@@ -1,26 +1,21 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import L from 'leaflet'
 import { MapContainer, Marker, Polygon, Popup, TileLayer, useMap, useMapEvents } from 'react-leaflet'
 import { useTheme } from '@mui/material'
 import type { Coordinate, Geofence, Vehicle } from '../types/api'
+import {
+  clusterProjectedItems,
+  createVehicleClusterIcon,
+  createVehicleMarkerIcon,
+  createVehicleShortIDs,
+  vehicleColorForID,
+} from './vehicleMarker'
 
 export interface MappedVehicle {
   vehicle: Vehicle
   location: NonNullable<Vehicle['current_location']>
 }
 
-const vehicleIcon = new L.DivIcon({
-  className: 'vehicle-marker',
-  html: '<span class="vehicle-marker-dot"></span>',
-  iconSize: [20, 20],
-  iconAnchor: [10, 10],
-})
-const selectedVehicleIcon = new L.DivIcon({
-  className: 'vehicle-marker selected',
-  html: '<span class="vehicle-marker-dot"></span>',
-  iconSize: [24, 24],
-  iconAnchor: [12, 12],
-})
 const locationSelectionIcon = new L.DivIcon({
   className: 'location-selection-marker',
   html: '<span class="location-selection-marker-dot"></span>',
@@ -32,6 +27,7 @@ export function MapView({
   geofences = [],
   vehicles = [],
   selectedVehicleID,
+  centerVehicleRequest = 0,
   onVehicleSelect,
   onGeofenceSelect,
   onMapClick,
@@ -44,6 +40,7 @@ export function MapView({
   geofences?: Geofence[]
   vehicles?: MappedVehicle[]
   selectedVehicleID?: string
+  centerVehicleRequest?: number
   onVehicleSelect?: (vehicle: MappedVehicle) => void
   onGeofenceSelect?: (geofence: Geofence) => void
   onMapClick?: (coordinate: Coordinate) => void
@@ -78,6 +75,11 @@ export function MapView({
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
         />
         <FitMap geofences={geofences} vehicles={vehicles} />
+        <VehicleSelectionController
+          vehicles={vehicles}
+          selectedVehicleID={selectedVehicleID}
+          centerVehicleRequest={centerVehicleRequest}
+        />
         {onMapClick && <MapClickHandler onClick={onMapClick} />}
         {geofences.map((geofence) => {
           const color = categoryColors[geofence.category] ?? theme.palette.primary.main
@@ -106,20 +108,11 @@ export function MapView({
             </Polygon>
           )
         })}
-        {vehicles.map((mapped) => (
-          <Marker
-            key={mapped.vehicle.id}
-            position={[mapped.location.latitude, mapped.location.longitude]}
-            icon={selectedVehicleID === mapped.vehicle.id ? selectedVehicleIcon : vehicleIcon}
-            eventHandlers={{ click: () => onVehicleSelect?.(mapped) }}
-          >
-            <Popup>
-              <strong>{mapped.vehicle.vehicle_number}</strong><br />
-              {mapped.vehicle.current_geofences.map((item) => item.geofence_name).join(', ') || 'Outside active geofences'}
-              <br />Updated {new Date(mapped.location.timestamp).toLocaleString()}
-            </Popup>
-          </Marker>
-        ))}
+        <VehicleLayer
+          vehicles={vehicles}
+          selectedVehicleID={selectedVehicleID}
+          onVehicleSelect={onVehicleSelect}
+        />
         {selectionMarker && isValidCoordinate(selectionMarker) && (
           <Marker position={selectionMarker} icon={locationSelectionIcon} />
         )}
@@ -147,6 +140,188 @@ export function MapView({
         )}
       </MapContainer>
     </div>
+  )
+}
+
+function VehicleSelectionController({
+  vehicles,
+  selectedVehicleID,
+  centerVehicleRequest,
+}: {
+  vehicles: MappedVehicle[]
+  selectedVehicleID?: string
+  centerVehicleRequest: number
+}) {
+  const map = useMap()
+  const lastCenteredSelection = useRef<{ id: string; request: number } | null>(null)
+  useEffect(() => {
+    if (!selectedVehicleID) return
+    const previous = lastCenteredSelection.current
+    if (previous?.id === selectedVehicleID && previous.request === centerVehicleRequest) return
+    const selected = vehicles.find(({ vehicle }) => vehicle.id === selectedVehicleID)
+    if (!selected) return
+    lastCenteredSelection.current = { id: selectedVehicleID, request: centerVehicleRequest }
+    map.flyTo(
+      [selected.location.latitude, selected.location.longitude],
+      Math.max(map.getZoom(), 15),
+      { animate: true, duration: 0.45 },
+    )
+  }, [centerVehicleRequest, map, selectedVehicleID, vehicles])
+  return null
+}
+
+interface ProjectedVehicle {
+  mapped: MappedVehicle
+  point: L.Point
+}
+
+function VehicleLayer({
+  vehicles,
+  selectedVehicleID,
+  onVehicleSelect,
+}: {
+  vehicles: MappedVehicle[]
+  selectedVehicleID?: string
+  onVehicleSelect?: (vehicle: MappedVehicle) => void
+}) {
+  const map = useMap()
+  const [zoom, setZoom] = useState(() => map.getZoom())
+  useMapEvents({
+    zoomend: () => setZoom(map.getZoom()),
+  })
+  const projectedVehicles = useMemo<ProjectedVehicle[]>(() => vehicles.flatMap((mapped) => {
+    const coordinate: Coordinate = [mapped.location.latitude, mapped.location.longitude]
+    return isValidCoordinate(coordinate)
+      ? [{ mapped, point: map.project(coordinate, zoom) }]
+      : []
+  }), [map, vehicles, zoom])
+  const groups = useMemo(
+    () => clusterProjectedItems(projectedVehicles, 44),
+    [projectedVehicles],
+  )
+  const shortIDs = useMemo(
+    () => createVehicleShortIDs(vehicles.map(({ vehicle }) => vehicle.id)),
+    [vehicles],
+  )
+
+  return (
+    <>
+      {groups.map((group) => {
+        const groupIDs = group.map(({ mapped }) => mapped.vehicle.id)
+        if (group.length > 1 && !groupIDs.includes(selectedVehicleID ?? '')) {
+          const x = group.reduce((sum, item) => sum + item.point.x, 0) / group.length
+          const y = group.reduce((sum, item) => sum + item.point.y, 0) / group.length
+          const position = map.unproject(L.point(x, y), zoom)
+          const bounds = L.latLngBounds(group.map(({ mapped }) => [
+            mapped.location.latitude,
+            mapped.location.longitude,
+          ]))
+          const clusterKey = [...groupIDs].sort().join('|')
+          return (
+            <Marker
+              key={`cluster-${clusterKey}`}
+              position={position}
+              icon={createVehicleClusterIcon(group.length)}
+              title={`${group.length} vehicles clustered; activate to zoom in`}
+              eventHandlers={{
+                click: () => {
+                  if (bounds.getSouthWest().equals(bounds.getNorthEast())) {
+                    map.setView(bounds.getCenter(), Math.min(map.getZoom() + 2, 18))
+                  } else {
+                    map.fitBounds(bounds, {
+                      padding: [40, 40],
+                      maxZoom: Math.min(map.getZoom() + 4, 18),
+                    })
+                  }
+                },
+              }}
+            >
+              <Popup>
+                <strong>{group.length} nearby vehicles</strong>
+                <div className="vehicle-cluster-popup-list">
+                  {group.map(({ mapped }) => (
+                    <div className="vehicle-cluster-popup-item" key={mapped.vehicle.id}>
+                      <span
+                        className="vehicle-cluster-popup-swatch"
+                        aria-hidden="true"
+                        style={{ backgroundColor: vehicleColorForID(mapped.vehicle.id) }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => onVehicleSelect?.(mapped)}
+                      >
+                        {mapped.vehicle.vehicle_number}
+                      </button>
+                      <span>{mapped.vehicle.id}</span>
+                    </div>
+                  ))}
+                </div>
+              </Popup>
+            </Marker>
+          )
+        }
+
+        return group.map(({ mapped }) => (
+          <VehicleMarker
+            key={mapped.vehicle.id}
+            mapped={mapped}
+            label={shortIDs.get(mapped.vehicle.id) ?? mapped.vehicle.id}
+            selected={selectedVehicleID === mapped.vehicle.id}
+            showLabel={zoom >= 17}
+            onSelect={onVehicleSelect}
+          />
+        ))
+      })}
+    </>
+  )
+}
+
+function VehicleMarker({
+  mapped,
+  label,
+  selected,
+  showLabel,
+  onSelect,
+}: {
+  mapped: MappedVehicle
+  label: string
+  selected: boolean
+  showLabel: boolean
+  onSelect?: (vehicle: MappedVehicle) => void
+}) {
+  const { vehicle, location } = mapped
+  const position = useMemo<Coordinate>(
+    () => [location.latitude, location.longitude],
+    [location.latitude, location.longitude],
+  )
+  const eventHandlers = useMemo(() => ({
+    click: () => onSelect?.(mapped),
+  }), [mapped, onSelect])
+  const icon = useMemo(() => createVehicleMarkerIcon({
+    color: vehicleColorForID(vehicle.id),
+    label,
+    selected,
+    status: vehicle.status,
+    showLabel,
+  }), [label, selected, showLabel, vehicle.id, vehicle.status])
+  const title = `Vehicle ${vehicle.id} (${vehicle.vehicle_number})`
+  return (
+    <Marker
+      position={position}
+      icon={icon}
+      title={title}
+      zIndexOffset={selected ? 1000 : 0}
+      eventHandlers={eventHandlers}
+    >
+      <Popup>
+        <strong>Vehicle ID:</strong> {vehicle.id}<br />
+        <strong>Vehicle:</strong> {vehicle.vehicle_number}<br />
+        <strong>Status:</strong> {vehicle.status}<br />
+        <strong>Last updated:</strong> {new Date(location.timestamp).toLocaleString()}
+        <br />
+        <strong>Geofences:</strong> {vehicle.current_geofences.map((item) => item.geofence_name).join(', ') || 'Outside active geofences'}
+      </Popup>
+    </Marker>
   )
 }
 

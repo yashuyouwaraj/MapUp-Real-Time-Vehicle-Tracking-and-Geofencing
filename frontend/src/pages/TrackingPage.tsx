@@ -22,6 +22,8 @@ import { GeofenceDetails } from '../components/GeofenceDetails'
 import { MapView, type MappedVehicle } from '../components/MapView'
 import { EmptyState, ErrorState, LoadingState } from '../components/Feedback'
 import { PageHeader } from '../components/PageHeader'
+import { StatusLabel } from '../components/StatusLabel'
+import { vehicleColorForID } from '../components/vehicleMarker'
 import { useApiRecovery } from '../hooks/useApiRecovery'
 import type { Coordinate, Geofence, Vehicle } from '../types/api'
 
@@ -30,6 +32,7 @@ export default function TrackingPage() {
   const [geofences, setGeofences] = useState<Geofence[]>([])
   const [selectedGeofence, setSelectedGeofence] = useState<Geofence | null>(null)
   const [selectedID, setSelectedID] = useState('')
+  const [centerVehicleRequest, setCenterVehicleRequest] = useState(0)
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -107,6 +110,16 @@ export default function TrackingPage() {
     vehicle.driver_name.toLowerCase().includes(search.toLowerCase()),
   ), [vehicles, search])
   const selected = vehicles.find((item) => item.id === selectedID)
+  const requestVehicleCenter = useCallback(() => {
+    setCenterVehicleRequest((current) => current + 1)
+  }, [])
+  const selectVehicle = useCallback((id: string) => {
+    setSelectedID(id)
+    requestVehicleCenter()
+  }, [requestVehicleCenter])
+  const selectMappedVehicle = useCallback((mapped: MappedVehicle) => {
+    selectVehicle(mapped.vehicle.id)
+  }, [selectVehicle])
 
   const openLocationDialog = () => {
     setLocationVehicleID(selectedID || vehicles[0]?.id || '')
@@ -160,6 +173,7 @@ export default function TrackingPage() {
       setLocationSuccess('Vehicle location updated.')
       setLocationDialogOpen(false)
       await refreshFleet()
+      requestVehicleCenter()
     } catch (reason) {
       setLocationError(getErrorMessage(reason))
     } finally {
@@ -191,7 +205,8 @@ export default function TrackingPage() {
               geofences={geofences}
               vehicles={mappedVehicles}
               selectedVehicleID={selectedID}
-              onVehicleSelect={(item) => setSelectedID(item.vehicle.id)}
+              centerVehicleRequest={centerVehicleRequest}
+              onVehicleSelect={selectMappedVehicle}
               onGeofenceSelect={setSelectedGeofence}
               height={590}
             />
@@ -233,12 +248,21 @@ export default function TrackingPage() {
                     type="button"
                     key={vehicle.id}
                     className={`vehicle-position-item ${selectedID === vehicle.id ? 'selected' : ''}`}
-                    onClick={() => setSelectedID(vehicle.id)}
+                    aria-pressed={selectedID === vehicle.id}
+                    onClick={() => selectVehicle(vehicle.id)}
                   >
                     <Box className="vehicle-position-top">
-                      <Typography variant="body2" noWrap title={vehicle.vehicle_number} sx={{ fontWeight: 650 }}>{vehicle.vehicle_number}</Typography>
-                      <Box className="map-status-pip" />
+                      <Box className="vehicle-position-identity">
+                        <Box
+                          className="vehicle-color-indicator"
+                          aria-hidden="true"
+                          sx={{ backgroundColor: vehicleColorForID(vehicle.id) }}
+                        />
+                        <Typography variant="body2" noWrap title={vehicle.vehicle_number} sx={{ fontWeight: 650 }}>{vehicle.vehicle_number}</Typography>
+                      </Box>
+                      <StatusLabel status={vehicle.status} />
                     </Box>
+                    <Typography variant="caption" className="vehicle-id-label" title={vehicle.id}>{vehicle.id}</Typography>
                     <Typography variant="caption" color="text.secondary">{vehicle.driver_name || 'Driver not provided'}</Typography>
                     <Typography variant="caption" className="position-detail">
                       {position
@@ -355,6 +379,7 @@ export default function TrackingPage() {
               geofences={geofences}
               vehicles={mappedVehicles}
               selectedVehicleID={selectedID}
+              centerVehicleRequest={centerVehicleRequest}
               onMapClick={selectLocation}
               onGeofenceSelect={setLocationGeofence}
               selectionMarker={selectionCoordinate}
