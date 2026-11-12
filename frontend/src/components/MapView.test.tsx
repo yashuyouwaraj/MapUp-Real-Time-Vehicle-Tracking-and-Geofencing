@@ -12,12 +12,20 @@ vi.mock('react-leaflet', () => ({
   Polygon: ({
     children,
     eventHandlers,
+    pathOptions,
   }: {
     children?: ReactNode
-    eventHandlers?: { click?: () => void }
+    eventHandlers?: { click?: (event: { latlng: { lat: number; lng: number } }) => void }
+    pathOptions?: { bubblingMouseEvents?: boolean }
   }) => (
     <div>
-      <button type="button" onClick={eventHandlers?.click}>Select polygon</button>
+      <button
+        type="button"
+        data-bubbling={pathOptions?.bubblingMouseEvents}
+        onClick={() => eventHandlers?.click?.({ latlng: { lat: 12.971612345, lng: 77.594698765 } })}
+      >
+        Select polygon
+      </button>
       {children}
     </div>
   ),
@@ -46,6 +54,25 @@ describe('MapView geofence selection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Select polygon' }))
 
     expect(onGeofenceSelect).toHaveBeenCalledExactlyOnceWith(geofence)
+  })
+
+  it('sends polygon click coordinates to location mode without relying on bubbling', () => {
+    const onMapClick = vi.fn()
+    const onGeofenceSelect = vi.fn()
+    render(
+      <MapView
+        geofences={[geofence]}
+        onMapClick={onMapClick}
+        onGeofenceSelect={onGeofenceSelect}
+      />,
+    )
+
+    const polygon = screen.getByRole('button', { name: 'Select polygon' })
+    fireEvent.click(polygon)
+
+    expect(onMapClick).toHaveBeenCalledExactlyOnceWith([12.971612345, 77.594698765])
+    expect(onGeofenceSelect).toHaveBeenCalledExactlyOnceWith(geofence)
+    expect(polygon.getAttribute('data-bubbling')).toBe('false')
   })
 
   it('passes map clicks to the location handler as latitude-longitude pairs', () => {

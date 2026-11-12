@@ -33,12 +33,29 @@ vi.mock('../components/MapView', () => ({
           key={geofence.id}
           onClick={() => onGeofenceSelect?.(geofence)}
         >
-          Select {geofence.name}
+          Select geofence {geofence.name}
         </button>
       ))}
+      {onMapClick && geofences.map((geofence) => {
+        const coordinate: [number, number] = geofence.id === 'geo-office'
+          ? [12.971612345, 77.594698765]
+          : [13.001234567, 77.601234567]
+        return (
+          <button
+            type="button"
+            key={`inside-${geofence.id}`}
+            onClick={() => {
+              onMapClick(coordinate)
+              onGeofenceSelect?.(geofence)
+            }}
+          >
+            Click inside {geofence.name}
+          </button>
+        )
+      })}
       {onMapClick && (
-        <button type="button" onClick={() => onMapClick([12.9716, 77.5946])}>
-          Select map point
+        <button type="button" onClick={() => onMapClick([13.123456789, 77.987654321])}>
+          Select outside map point
         </button>
       )}
     </div>
@@ -59,20 +76,32 @@ const vehicle: Vehicle = {
 
 const firstGeofence: Geofence = {
   id: 'geo-office',
-  name: 'Office Restricted Zone',
+  name: 'Office Zone',
   category: 'restricted_zone',
   description: 'Staff-only area',
-  coordinates: [[12.9716, 77.5946], [12.972, 77.595], [12.9716, 77.5946]],
+  coordinates: [
+    [12.97, 77.593],
+    [12.97, 77.597],
+    [12.974, 77.597],
+    [12.974, 77.593],
+    [12.97, 77.593],
+  ],
   created_at: '2025-01-15T10:00:00Z',
 }
 
 const secondGeofence: Geofence = {
   ...firstGeofence,
-  id: 'geo-customer',
-  name: 'Customer Area',
-  category: 'customer_area',
-  description: 'Customer collection point',
-  coordinates: [[40.7128, -74.006], [40.713, -74.005], [40.7128, -74.006]],
+  id: 'geo-delivery',
+  name: 'Delivery Zone',
+  category: 'delivery_zone',
+  description: 'Delivery route zone',
+  coordinates: [
+    [13, 77.6],
+    [13, 77.604],
+    [13.004, 77.604],
+    [13.004, 77.6],
+    [13, 77.6],
+  ],
 }
 
 afterEach(cleanup)
@@ -99,25 +128,48 @@ describe('TrackingPage map selection', () => {
   it('shows the clicked geofence details and switches them when another is selected', async () => {
     render(<TrackingPage />)
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Select Office Restricted Zone' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Select geofence Office Zone' }))
     expect(await screen.findByText('Staff-only area')).toBeDefined()
-    expect(screen.getAllByText('Latitude: 12.971600, Longitude: 77.594600')).toHaveLength(2)
+    expect(screen.getAllByText('Latitude: 12.970000, Longitude: 77.593000')).toHaveLength(2)
 
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
-    const selectCustomerArea = await screen.findByRole('button', { name: 'Select Customer Area' })
-    fireEvent.click(selectCustomerArea)
+    const selectDeliveryZone = await screen.findByRole('button', { name: 'Select geofence Delivery Zone' })
+    fireEvent.click(selectDeliveryZone)
 
-    expect(await screen.findByText('Customer collection point')).toBeDefined()
-    expect(screen.getAllByText('Latitude: 40.712800, Longitude: -74.006000')).toHaveLength(2)
+    expect(await screen.findByText('Delivery route zone')).toBeDefined()
+    expect(screen.getAllByText('Latitude: 13.000000, Longitude: 77.600000')).toHaveLength(2)
     expect(screen.queryByText('Staff-only area')).toBeNull()
+  })
+
+  it('captures exact points inside either zone and outside zones while keeping the matching zone separate', async () => {
+    render(<TrackingPage />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Report location' }))
+    const latitude = screen.getByRole('spinbutton', { name: 'Latitude' }) as HTMLInputElement
+    const longitude = screen.getByRole('spinbutton', { name: 'Longitude' }) as HTMLInputElement
+
+    fireEvent.click(screen.getByRole('button', { name: 'Click inside Office Zone' }))
+    expect(latitude.value).toBe('12.971612')
+    expect(longitude.value).toBe('77.594699')
+    expect(screen.getByText('Selected point is inside Office Zone (restricted_zone).')).toBeDefined()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Click inside Delivery Zone' }))
+    expect(latitude.value).toBe('13.001235')
+    expect(longitude.value).toBe('77.601235')
+    expect(screen.getByText('Selected point is inside Delivery Zone (delivery_zone).')).toBeDefined()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Select outside map point' }))
+    expect(latitude.value).toBe('13.123457')
+    expect(longitude.value).toBe('77.987654')
+    expect(screen.queryByText('Selected point is inside Delivery Zone (delivery_zone).')).toBeNull()
   })
 
   it('fills and submits vehicle coordinates from a map click, then refreshes the fleet', async () => {
     const updatedVehicle: Vehicle = {
       ...vehicle,
       current_location: {
-        latitude: 12.9716,
-        longitude: 77.5946,
+        latitude: 13.123456789,
+        longitude: 77.987654321,
         timestamp: '2025-01-15T10:01:00Z',
       },
       current_geofences: [{
@@ -133,23 +185,23 @@ describe('TrackingPage map selection', () => {
     render(<TrackingPage />)
 
     fireEvent.click(await screen.findByRole('button', { name: 'Report location' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Select map point' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Select outside map point' }))
 
     const latitude = screen.getByRole('spinbutton', { name: 'Latitude' }) as HTMLInputElement
     const longitude = screen.getByRole('spinbutton', { name: 'Longitude' }) as HTMLInputElement
-    expect(latitude.value).toBe('12.971600')
-    expect(longitude.value).toBe('77.594600')
+    expect(latitude.value).toBe('13.123457')
+    expect(longitude.value).toBe('77.987654')
 
     fireEvent.click(screen.getByRole('button', { name: 'Update location' }))
     await waitFor(() => {
       expect(api.updateVehicleLocation).toHaveBeenCalledWith(expect.objectContaining({
         vehicle_id: vehicle.id,
-        latitude: 12.9716,
-        longitude: 77.5946,
+        latitude: 13.123456789,
+        longitude: 77.987654321,
       }))
     })
     expect(api.vehicles).toHaveBeenCalledTimes(2)
-    expect(await screen.findByText('12.97160, 77.59460')).toBeDefined()
-    expect(screen.getByText('Office Restricted Zone')).toBeDefined()
+    expect(await screen.findByText('13.12346, 77.98765')).toBeDefined()
+    expect(screen.getByText('Office Zone')).toBeDefined()
   })
 })

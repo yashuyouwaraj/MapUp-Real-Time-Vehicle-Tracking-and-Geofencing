@@ -42,6 +42,7 @@ export default function TrackingPage() {
   const [latitude, setLatitude] = useState('')
   const [longitude, setLongitude] = useState('')
   const [selectionCoordinate, setSelectionCoordinate] = useState<Coordinate | null>(null)
+  const [locationGeofence, setLocationGeofence] = useState<Geofence | null>(null)
   const [locationTimestamp, setLocationTimestamp] = useState(() => toLocalDateTimeValue(new Date().toISOString()))
   const [locationError, setLocationError] = useState('')
   const [locationSuccess, setLocationSuccess] = useState('')
@@ -112,6 +113,7 @@ export default function TrackingPage() {
     setLatitude('')
     setLongitude('')
     setSelectionCoordinate(null)
+    setLocationGeofence(null)
     setLocationTimestamp(toLocalDateTimeValue(new Date().toISOString()))
     setLocationError('')
     setLocationDialogOpen(true)
@@ -121,12 +123,13 @@ export default function TrackingPage() {
     setLatitude(coordinate[0].toFixed(6))
     setLongitude(coordinate[1].toFixed(6))
     setSelectionCoordinate(coordinate)
+    setLocationGeofence(null)
     setLocationError('')
   }
 
   const submitLocation = async () => {
-    const lat = Number(latitude)
-    const lng = Number(longitude)
+    const lat = selectionCoordinate?.[0] ?? Number(latitude)
+    const lng = selectionCoordinate?.[1] ?? Number(longitude)
     if (!locationVehicleID || latitude.trim() === '' || longitude.trim() === '') {
       setLocationError('Select a vehicle and enter both coordinates.')
       return
@@ -314,7 +317,11 @@ export default function TrackingPage() {
                 type="number"
                 slotProps={{ htmlInput: { step: 'any', min: -90, max: 90 } }}
                 value={latitude}
-                onChange={(event) => setLatitude(event.target.value)}
+                onChange={(event) => {
+                  setLatitude(event.target.value)
+                  setSelectionCoordinate(null)
+                  setLocationGeofence(null)
+                }}
                 required
                 fullWidth
               />
@@ -323,7 +330,11 @@ export default function TrackingPage() {
                 type="number"
                 slotProps={{ htmlInput: { step: 'any', min: -180, max: 180 } }}
                 value={longitude}
-                onChange={(event) => setLongitude(event.target.value)}
+                onChange={(event) => {
+                  setLongitude(event.target.value)
+                  setSelectionCoordinate(null)
+                  setLocationGeofence(null)
+                }}
                 required
                 fullWidth
               />
@@ -345,10 +356,16 @@ export default function TrackingPage() {
               vehicles={mappedVehicles}
               selectedVehicleID={selectedID}
               onMapClick={selectLocation}
+              onGeofenceSelect={setLocationGeofence}
               selectionMarker={selectionCoordinate}
               height={260}
               zoomAnimation={false}
             />
+            {locationGeofence && (
+              <Alert severity="info">
+                Selected point is inside {locationGeofence.name} ({locationGeofence.category}).
+              </Alert>
+            )}
             {locationError && <Alert severity="error">{locationError}</Alert>}
           </Stack>
         </DialogContent>

@@ -85,8 +85,19 @@ export function MapView({
             <Polygon
               key={geofence.id}
               positions={geofence.coordinates}
-              pathOptions={{ color, fillColor: color, fillOpacity: 0.13, weight: 2 }}
-              eventHandlers={{ click: () => onGeofenceSelect?.(geofence) }}
+              pathOptions={{
+                color,
+                fillColor: color,
+                fillOpacity: 0.13,
+                weight: 2,
+                bubblingMouseEvents: !onMapClick,
+              }}
+              eventHandlers={{
+                click: (event) => {
+                  if (onMapClick) onMapClick([event.latlng.lat, event.latlng.lng])
+                  onGeofenceSelect?.(geofence)
+                },
+              }}
             >
               <Popup>
                 <strong>{geofence.name}</strong><br />
