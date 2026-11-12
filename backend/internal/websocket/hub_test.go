@@ -172,6 +172,43 @@ func TestWebsocketBroadcastsToMultipleClients(t *testing.T) {
 	}
 }
 
+func TestBroadcastDoesNotWaitForStoppedClientWritePump(t *testing.T) {
+	hub := testHub()
+	server := startWebsocketServer(t, hub)
+	healthy := connectWebsocket(t, server)
+	defer healthy.Close()
+	waitForClientCount(t, hub, 1)
+
+	hub.mu.Lock()
+	for range 64 {
+		stopped := &Client{
+			hub:  hub,
+			send: make(chan outboundMessage, 2),
+			done: make(chan struct{}),
+		}
+		stopped.send <- outboundMessage{payload: []byte("queued")}
+		stopped.stop()
+		hub.clients[stopped] = struct{}{}
+	}
+	hub.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := hub.Broadcast(ctx, []byte(testPayload)); err != nil {
+		t.Fatalf("broadcast with a stopped client and healthy recipient failed: %v", err)
+	}
+
+	_ = healthy.SetReadDeadline(time.Now().Add(time.Second))
+	_, payload, err := healthy.ReadMessage()
+	if err != nil {
+		t.Fatalf("healthy client did not receive broadcast: %v", err)
+	}
+	if string(payload) != testPayload {
+		t.Fatalf("healthy payload = %s", payload)
+	}
+	waitForClientCount(t, hub, 1)
+}
+
 func TestWebsocketDisconnectIsCleanedUp(t *testing.T) {
 	hub := testHub()
 	server := startWebsocketServer(t, hub)

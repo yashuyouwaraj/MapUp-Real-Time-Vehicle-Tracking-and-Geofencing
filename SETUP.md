@@ -310,7 +310,8 @@ Remove-Item -LiteralPath $cookieFile
 ```
 
 Do not commit the cookie file or place credentials in URLs. Mutating API
-examples and request/response shapes are in the [README API section](./README.md#-api-endpoints).
+examples and request/response shapes are in the
+[README API documentation](./README.md#api-documentation).
 
 The repeatable demo is additive and intentionally creates two transition
 records on each full run:
@@ -369,8 +370,8 @@ lock. Older timestamped reports are accepted and state is processed in
 arrival order.
 
 The endpoint contract and request/response examples are documented in the
-[README API section](./README.md#-api-endpoints). Every REST response,
-including authentication and framework errors, includes `time_ns`.
+[README API documentation](./README.md#api-documentation). Every REST
+response, including authentication and framework errors, includes `time_ns`.
 
 ## Demo/video outline (30–45 minutes)
 
@@ -402,9 +403,13 @@ video link to the README only after recording and uploading it.
 - Discuss the one-user assessment auth model, HMAC-signed HttpOnly cookie,
   SameSite behavior, TLS termination, and why cookies are kept out of URLs.
 - Be candid about limits: no individual accounts/roles or public deployment;
-  geofence, vehicle, and configured-rule lists are not paginated; the
-  per-process rate limiter and WebSocket hub are single-instance; metrics and
-  distributed pub/sub remain future work.
+  geofence, vehicle, and configured-rule lists are not paginated. The
+  per-process rate limiter and WebSocket hub support a single backend instance;
+  horizontal scaling needs shared rate limiting, coordinated pending-alert
+  claims, and cross-instance event distribution. A slow-client retry may
+  redeliver an event to clients that already received it. The browser
+  deduplicates event IDs in memory for up to 500 IDs, but there is no durable
+  per-client acknowledgement/replay or exactly-once guarantee.
 
 ## Submission checklist
 

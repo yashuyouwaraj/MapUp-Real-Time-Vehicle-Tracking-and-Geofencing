@@ -63,6 +63,165 @@ func TestLocationTransitionsAndBoundary(t *testing.T) {
 	}
 }
 
+func TestLocationTransitionsAcrossMultipleGeofences(t *testing.T) {
+	fixture := newLocationFixture(t)
+	ctx := context.Background()
+
+	var secondGeofenceID string
+	if err := fixture.pool.QueryRow(ctx, `
+		INSERT INTO geofences (name, category, polygon)
+		VALUES (
+			'Second location integration test zone',
+			'delivery_zone',
+			ST_GeomFromText('POLYGON((2 2, 3 2, 3 3, 2 3, 2 2))', 4326)
+		)
+		RETURNING id
+	`).Scan(&secondGeofenceID); err != nil {
+		t.Fatalf("create second geofence: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = fixture.adminPool.Exec(context.Background(), `DELETE FROM alerts WHERE geofence_id = $1`, secondGeofenceID)
+		_, _ = fixture.adminPool.Exec(context.Background(), `DELETE FROM alert_rules WHERE geofence_id = $1`, secondGeofenceID)
+		_, _ = fixture.adminPool.Exec(context.Background(), `DELETE FROM violations WHERE geofence_id = $1`, secondGeofenceID)
+		_, _ = fixture.adminPool.Exec(context.Background(), `DELETE FROM vehicle_geofence_states WHERE geofence_id = $1`, secondGeofenceID)
+		_, _ = fixture.adminPool.Exec(context.Background(), `DELETE FROM geofences WHERE id = $1`, secondGeofenceID)
+	})
+
+	alertRepository := repository.NewAlertRepository(fixture.pool)
+	for _, geofenceID := range []string{fixture.geofenceID, secondGeofenceID} {
+		if _, err := alertRepository.CreateRule(ctx, models.ConfigureAlertRuleInput{
+			GeofenceID: geofenceID,
+			EventType:  "both",
+		}); err != nil {
+			t.Fatalf("configure both-events rule for %s: %v", geofenceID, err)
+		}
+	}
+
+	assertMembership := func(geofenceID string, want bool) {
+		t.Helper()
+		var got bool
+		if err := fixture.pool.QueryRow(ctx, `
+			SELECT is_inside FROM vehicle_geofence_states
+			WHERE vehicle_id = $1 AND geofence_id = $2
+		`, fixture.vehicleID, geofenceID).Scan(&got); err != nil {
+			t.Fatalf("read membership for %s: %v", geofenceID, err)
+		}
+		if got != want {
+			t.Errorf("membership for %s = %t, want %t", geofenceID, got, want)
+		}
+	}
+	assertEvents := func(geofenceID string, want map[string]int) {
+		t.Helper()
+		rows, err := fixture.pool.Query(ctx, `
+			SELECT event_type, COUNT(*)
+			FROM violations
+			WHERE vehicle_id = $1 AND geofence_id = $2
+			GROUP BY event_type
+		`, fixture.vehicleID, geofenceID)
+		if err != nil {
+			t.Fatalf("query violations for %s: %v", geofenceID, err)
+		}
+		got := make(map[string]int)
+		for rows.Next() {
+			var eventType string
+			var count int
+			if err := rows.Scan(&eventType, &count); err != nil {
+				rows.Close()
+				t.Fatalf("scan violation for %s: %v", geofenceID, err)
+			}
+			got[eventType] = count
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			t.Fatalf("iterate violations for %s: %v", geofenceID, err)
+		}
+		rows.Close()
+		for _, eventType := range []string{"entry", "exit"} {
+			if got[eventType] != want[eventType] {
+				t.Errorf("%s violations for %s = %d, want %d",
+					eventType, geofenceID, got[eventType], want[eventType])
+			}
+		}
+
+		var alertCount int
+		if err := fixture.pool.QueryRow(ctx, `
+			SELECT COUNT(*) FROM alerts
+			WHERE vehicle_id = $1 AND geofence_id = $2
+		`, fixture.vehicleID, geofenceID).Scan(&alertCount); err != nil {
+			t.Fatalf("count alerts for %s: %v", geofenceID, err)
+		}
+		if wantCount := want["entry"] + want["exit"]; alertCount != wantCount {
+			t.Errorf("alerts for %s = %d, want %d", geofenceID, alertCount, wantCount)
+		}
+	}
+	assertCurrentGeofences := func(result models.VehicleLocationUpdateResult, want ...string) {
+		t.Helper()
+		got := make(map[string]bool, len(result.CurrentGeofences))
+		for _, geofence := range result.CurrentGeofences {
+			got[geofence.GeofenceID] = true
+		}
+		if len(got) != len(want) {
+			t.Fatalf("current geofence IDs = %v, want %v", got, want)
+		}
+		for _, geofenceID := range want {
+			if !got[geofenceID] {
+				t.Errorf("current geofence IDs = %v, missing %s", got, geofenceID)
+			}
+		}
+	}
+
+	outside, err := fixture.repository.UpdateLocation(ctx, fixture.location(4, 4))
+	if err != nil {
+		t.Fatalf("initial outside update: %v", err)
+	}
+	assertCurrentGeofences(outside)
+	assertMembership(fixture.geofenceID, false)
+	assertMembership(secondGeofenceID, false)
+	assertEvents(fixture.geofenceID, map[string]int{})
+	assertEvents(secondGeofenceID, map[string]int{})
+
+	firstEntry, err := fixture.repository.UpdateLocation(ctx, fixture.location(0.5, 0.5))
+	if err != nil {
+		t.Fatalf("enter first geofence: %v", err)
+	}
+	assertCurrentGeofences(firstEntry, fixture.geofenceID)
+	assertMembership(fixture.geofenceID, true)
+	assertMembership(secondGeofenceID, false)
+	assertEvents(fixture.geofenceID, map[string]int{"entry": 1})
+	assertEvents(secondGeofenceID, map[string]int{})
+
+	secondEntry, err := fixture.repository.UpdateLocation(ctx, fixture.location(2.5, 2.5))
+	if err != nil {
+		t.Fatalf("leave first and enter second geofence: %v", err)
+	}
+	assertCurrentGeofences(secondEntry, secondGeofenceID)
+	assertMembership(fixture.geofenceID, false)
+	assertMembership(secondGeofenceID, true)
+	assertEvents(fixture.geofenceID, map[string]int{"entry": 1, "exit": 1})
+	assertEvents(secondGeofenceID, map[string]int{"entry": 1})
+
+	remainInside, err := fixture.repository.UpdateLocation(ctx, fixture.location(2.6, 2.6))
+	if err != nil {
+		t.Fatalf("repeat location inside second geofence: %v", err)
+	}
+	assertCurrentGeofences(remainInside, secondGeofenceID)
+	assertEvents(fixture.geofenceID, map[string]int{"entry": 1, "exit": 1})
+	assertEvents(secondGeofenceID, map[string]int{"entry": 1})
+
+	finalOutside, err := fixture.repository.UpdateLocation(ctx, fixture.location(4, 4))
+	if err != nil {
+		t.Fatalf("leave second geofence: %v", err)
+	}
+	assertCurrentGeofences(finalOutside)
+	assertMembership(fixture.geofenceID, false)
+	assertMembership(secondGeofenceID, false)
+	assertEvents(fixture.geofenceID, map[string]int{"entry": 1, "exit": 1})
+	assertEvents(secondGeofenceID, map[string]int{"entry": 1, "exit": 1})
+	if got := fixture.locationCount(t); got != 5 {
+		t.Errorf("location rows = %d, want 5", got)
+	}
+}
+
 func TestFirstOutsideUpdateThenEntry(t *testing.T) {
 	fixture := newLocationFixture(t)
 	ctx := context.Background()

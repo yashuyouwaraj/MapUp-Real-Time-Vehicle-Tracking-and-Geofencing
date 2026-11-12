@@ -32,6 +32,11 @@ type outboundMessage struct {
 	written chan error
 }
 
+type pendingDelivery struct {
+	client  *Client
+	written <-chan error
+}
+
 type Hub struct {
 	logger       *slog.Logger
 	queueSize    int
@@ -149,7 +154,7 @@ func (h *Hub) Broadcast(ctx context.Context, payload []byte) error {
 		return ErrNoConnectedClients
 	}
 
-	deliveries := make([]outboundMessage, 0, len(clients))
+	deliveries := make([]pendingDelivery, 0, len(clients))
 	var deliveryErrors []error
 	for _, client := range clients {
 		delivery := outboundMessage{
@@ -158,9 +163,12 @@ func (h *Hub) Broadcast(ctx context.Context, payload []byte) error {
 		}
 		select {
 		case <-client.done:
-			deliveryErrors = append(deliveryErrors, errors.New("websocket client is disconnected"))
+			h.remove(client)
 		case client.send <- delivery:
-			deliveries = append(deliveries, delivery)
+			deliveries = append(deliveries, pendingDelivery{
+				client:  client,
+				written: delivery.written,
+			})
 		default:
 			client.stop()
 			h.remove(client)
@@ -168,15 +176,23 @@ func (h *Hub) Broadcast(ctx context.Context, payload []byte) error {
 		}
 	}
 
+	successfulDeliveries := 0
 	for _, delivery := range deliveries {
 		select {
 		case err := <-delivery.written:
 			if err != nil {
-				deliveryErrors = append(deliveryErrors, err)
+				h.remove(delivery.client)
+			} else {
+				successfulDeliveries++
 			}
+		case <-delivery.client.done:
+			h.remove(delivery.client)
 		case <-ctx.Done():
 			return fmt.Errorf("wait for websocket delivery: %w", ctx.Err())
 		}
+	}
+	if successfulDeliveries == 0 && len(deliveryErrors) == 0 {
+		return ErrNoConnectedClients
 	}
 	return errors.Join(deliveryErrors...)
 }

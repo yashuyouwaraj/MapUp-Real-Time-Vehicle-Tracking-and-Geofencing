@@ -24,6 +24,7 @@ function AlertProbe() {
     <>
       <button onClick={() => addAlert(alert)}>Receive event</button>
       <button onClick={() => addAlert({ ...alert })}>Receive duplicate</button>
+      <button onClick={() => addAlert({ ...alert, event_id: 'event-2' })}>Receive distinct entry</button>
       <button onClick={receiveMany}>Receive many</button>
       <button onClick={() => addAlert({ ...alert, event_id: 'event-0' })}>Replay oldest</button>
       <button onClick={() => addAlert({ ...alert, event_id: 'event-500' })}>Replay recent</button>
@@ -41,6 +42,17 @@ describe('AppDataProvider', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Receive event' }))
     fireEvent.click(screen.getByRole('button', { name: 'Receive duplicate' }))
     expect(screen.getByLabelText('Alert count').textContent).toBe('1')
+  })
+
+  it('keeps distinct event IDs for repeated event types', () => {
+    render(<AppDataProvider><AlertProbe /></AppDataProvider>)
+    fireEvent.click(screen.getByRole('button', { name: 'Receive event' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Receive event' }))
+    expect(screen.getByLabelText('Event IDs').textContent).toBe('event-1')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Receive distinct entry' }))
+    expect(screen.getByLabelText('Event IDs').textContent).toBe('event-2,event-1')
+    expect(screen.getByLabelText('Alert count').textContent).toBe('2')
   })
 
   it('bounds remembered IDs while preserving recent deduplication and the display limit', () => {

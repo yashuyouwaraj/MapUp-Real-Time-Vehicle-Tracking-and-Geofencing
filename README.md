@@ -1,768 +1,601 @@
-# Full-Stack Developer Assessment: Geofencing & Real-time Alert System
+# Geofencing & Real-time Vehicle Tracking System
 
-For Windows local setup, restricted database role provisioning, verification,
-and current security limitations, see [SETUP.md](./SETUP.md).
+MapUp is a full-stack fleet operations application for defining monitored
+geographic zones, reporting vehicle locations, detecting geofence transitions,
+and notifying authenticated operators about configured entry and exit events.
+It uses a Go REST API, a React and TypeScript interface, and PostgreSQL with
+PostGIS for spatial data and durable event history.
 
-## 📋 Overview
+> **Project status:** This repository contains a local development and
+> Docker Compose implementation. No public deployment, Docker Hub publication,
+> video upload, or external assignment submission is claimed here.
 
-This assessment evaluates your ability to build a complete full-stack application with real-time capabilities. You will develop:
+## Key features
 
-1. **Backend API (Go)** - RESTful API for geofencing and vehicle tracking
-2. **Real-time Alert System (Go)** - Alert notification system (WebSocket or alternative approach)
-3. **Frontend Application (React)** - Web interface to interact with the system and receive live alerts
+- Create and list polygon geofences in four categories, filter by category,
+  draw polygons on an interactive map, and view their boundaries.
+- Register vehicles and view their latest reported positions and current
+  geofence membership.
+- Submit GPS-style location reports through the UI or REST API.
+- Detect entry and exit transitions using PostGIS; the first location report
+  initializes membership without generating a transition.
+- Configure alert rules for entry, exit, or both, scoped to one vehicle or all
+  vehicles; activate or deactivate a rule.
+- Persist violations and matching alert events, then deliver pending alerts to
+  connected clients over authenticated WebSockets.
+- Browse generated alert and violation history with filters and pagination.
+- Use a responsive operations interface with Overview, Tracking, Geofences,
+  Vehicles, Alerts, and Violations pages, light/dark themes, loading and error
+  states, and live connection indicators.
+- Protect business APIs and WebSockets with a signed session cookie. Health and
+  readiness probes remain public. REST responses include `time_ns`.
+- Apply a configurable, in-process fixed-window limit to location updates
+  (default: 120 requests per minute, shared by the backend process).
 
-You will build a geofencing and vehicle tracking system where users can define virtual boundaries (geofences) around specific areas and track vehicles in real-time. When a vehicle enters or exits a geofenced zone—especially restricted areas—the system sends immediate alerts. Users can create geofences by drawing boundaries on a map or providing coordinates, register and track vehicles, view historical movements, configure alert rules for different vehicles and zones, and access everything through an intuitive web dashboard with live updates.
+## Technology stack
 
-## 🎯 Objective
+| Area | Technologies |
+| --- | --- |
+| Backend | Go 1.25, Gin, pgx/v5 |
+| Spatial database | PostgreSQL 16, PostGIS 3.4 |
+| Real-time transport | Gorilla WebSocket |
+| Frontend | React 19, TypeScript, Vite 8, React Router 7 |
+| UI and maps | Material UI, Leaflet, React Leaflet |
+| API and charts | Axios, Recharts |
+| Tests and lint | Go `testing`, Vitest, Testing Library, Oxlint, TypeScript |
+| Containers | Docker Compose, multi-stage Go and frontend Dockerfiles, Nginx |
 
-Build a complete geofencing and vehicle tracking system that:
-- Manages geofences (virtual boundaries) and vehicle locations
-- Tracks when vehicles enter or exit geofenced areas
-- Sends real-time alerts when vehicles enter restricted zones
-- Provides a user-friendly web interface for system interaction
+Dependency versions are recorded in [backend/go.mod](./backend/go.mod) and
+[frontend/package.json](./frontend/package.json).
 
-## 🛠️ Technology Stack
+## Application architecture
 
-### Backend
-- **Language**: GoLang
-- **Database**: Your choice (PostgreSQL with PostGIS recommended for geospatial operations)
-- **Real-time Alerts**: WebSocket or alternative approach of your choice (Server-Sent Events, polling, etc.)
-
-### Frontend
-- **Framework**: React (you may use Next.js, Create React App, or Vite)
-- **Styling**: Your choice (Tailwind CSS, Material-UI, CSS Modules, etc.)
-- **Map Library**: Your choice (Leaflet, Mapbox, or Google Maps for interactive geofence creation)
-
-### Infrastructure
-- **Containerization**: Docker & Docker Compose
-- **Deployment**: Backend (containerized), Frontend (Vercel, Netlify, etc.)
-
----
-
-## 📡 Backend Requirements
-
-### API Response Format
-
-**IMPORTANT**: Every API response must include execution time in nanoseconds:
-
-```json
-{
-  // ... response data
-  "time_ns": "1234567"
-}
+```mermaid
+flowchart LR
+    Browser["Browser: React and TypeScript"] -->|"REST /api/*; WebSocket /ws/*"| Proxy["Vite dev proxy or Nginx"]
+    Proxy -->|"HTTP REST; upgrade WebSocket"| API["Go API: Gin handlers"]
+    API --> Services["Application services and validation"]
+    Services --> Repos["pgx repositories"]
+    Repos --> DB[("PostgreSQL and PostGIS")]
+    DB -->|"Committed pending alert rows"| Dispatcher["Async alert dispatcher"]
+    Dispatcher --> Hub["In-process WebSocket hub"]
+    Hub -->|"Alert event JSON"| Browser
 ```
 
-Measure time using Go's `time` package at the start and end of each request handler.
+In local development, Vite proxies `/api` to the Go server and strips that
+prefix, while `/ws` is proxied with WebSocket upgrades. In the Compose setup,
+Nginx serves the production frontend and proxies the same paths to the backend.
+The API itself is not published on a host port in Compose; the frontend is
+published on loopback.
 
----
+### Location update flow
 
-## 🔌 API Endpoints
+1. The browser submits a vehicle ID, latitude, longitude, and ISO 8601
+   timestamp to `POST /vehicles/location`.
+2. The handler validates the request and applies the location-update rate
+   limit. The service passes the validated input to the repository.
+3. The repository takes a transaction-scoped advisory lock for the vehicle,
+   stores the location, checks active geofence polygons with PostGIS, and
+   compares the result with the prior membership state.
+4. It writes any entry/exit violations and matching alert rows in the same
+   transaction as the membership and location update. The transaction commits
+   before alert delivery is signalled.
+5. The dispatcher reads committed, undelivered alert rows and the hub sends
+   their JSON payloads to connected WebSocket clients. Alert history remains
+   available through the REST API.
 
-> **Note**: Do not modify endpoint paths, HTTP methods, or naming conventions. Assessment evaluation is strict on endpoint structure.
+## Repository structure
 
-### 1. POST /geofences
-Create a new geofence with polygonal boundaries.
+```text
+.
+├── backend/
+│   ├── cmd/
+│   │   ├── demo/                 # Additive REST/WebSocket demo client
+│   │   └── server/               # API entry point and route registration
+│   ├── internal/
+│   │   ├── alert/                # Rule, history, and dispatch logic
+│   │   ├── auth/                 # Session and origin checks
+│   │   ├── config/               # Environment configuration
+│   │   ├── database/             # PostgreSQL connection pool
+│   │   ├── geofence/
+│   │   ├── handlers/
+│   │   ├── models/
+│   │   ├── ratelimit/
+│   │   ├── repository/
+│   │   ├── vehicle/
+│   │   ├── violation/
+│   │   └── websocket/
+│   ├── migrations/
+│   ├── tests/                    # API and PostGIS integration tests
+│   ├── Dockerfile
+│   ├── go.mod
+│   └── start-backend.ps1
+├── frontend/
+│   ├── src/
+│   │   ├── api/
+│   │   ├── components/
+│   │   ├── contexts/
+│   │   ├── hooks/
+│   │   ├── layouts/
+│   │   ├── pages/
+│   │   ├── types/
+│   │   └── utils/
+│   ├── public/
+│   ├── artifacts/ui-review/
+│   ├── Dockerfile
+│   ├── nginx.conf
+│   ├── package.json
+│   ├── package-lock.json
+│   ├── vite.config.ts
+│   └── start-frontend.ps1
+├── .env.example
+├── docker-compose.yml
+├── SETUP.md
+└── README.md
+```
 
-**Request Body**:
-```json
+The root also contains `.dockerignore`, `.gitignore`, and the assignment Prep
+Guide. The frontend source includes the six application pages and shared API,
+authentication, data, theme, and WebSocket contexts.
+
+## Getting started
+
+For complete environment setup, database-role provisioning, authentication
+configuration, API smoke checks, and troubleshooting, see [SETUP.md](./SETUP.md).
+Do not overwrite an existing local `.env`; `.env.example` contains placeholders,
+not ready-to-use credentials.
+
+### Prerequisites
+
+- Windows PowerShell for the included launcher scripts.
+- Go 1.25 or newer.
+- Node.js 20.19+ or 22.12+ with npm for the Vite 8 toolchain.
+- PostgreSQL with PostGIS available for a direct local backend run, or Docker
+  Desktop with Docker Compose for the containerized stack.
+- A configured runtime database URL and authentication settings. See
+  [SETUP.md](./SETUP.md); never commit local secrets.
+
+### Local development
+
+Ensure the local PostgreSQL/PostGIS database is ready and the root `.env` is
+configured as described in [SETUP.md](./SETUP.md). Open two PowerShell
+terminals at the repository root.
+
+Terminal 1 — backend:
+
+```powershell
+.\backend\start-backend.ps1
+```
+
+Terminal 2 — frontend:
+
+```powershell
+.\frontend\start-frontend.ps1
+```
+
+The backend launcher verifies Go modules and performs a read-only database
+readiness check. The frontend launcher checks the installed dependencies and
+uses `npm ci` only when needed. Both scripts resolve paths relative to their
+own locations and bind to loopback.
+
+- Frontend: <http://127.0.0.1:5173>
+- Backend: <http://127.0.0.1:8080>
+- Backend liveness: <http://127.0.0.1:8080/health>
+- Backend readiness: <http://127.0.0.1:8080/ready>
+
+Open the frontend and sign in with the operator credentials configured in the
+local environment. The application does not provide a default password. Press
+**Ctrl+C** in each terminal to stop its server.
+
+### Docker Compose
+
+The Compose stack includes PostgreSQL/PostGIS, the Go API, and the Nginx-served
+React build. Configure the existing root `.env` as described in
+[SETUP.md](./SETUP.md), then run from the repository root:
+
+```powershell
+docker compose config --quiet
+docker compose up --build -d
+docker compose ps
+```
+
+Open <http://127.0.0.1:8081> and sign in using the configured operator
+credentials. The backend is internal to the Compose network; the frontend
+proxy routes `/api/*` and `/ws/*`. PostgreSQL is published only on
+`127.0.0.1:5433` and uses the named `postgres_data` volume. Do not use
+`docker compose down -v` on a database whose data must be retained. Use
+`docker compose stop` to stop the stack without removing its containers or
+volume.
+
+## How geofencing works
+
+- Geofences are closed polygons stored as `geometry(Polygon, 4326)`. Creation
+  requires at least four coordinate pairs (at least three unique vertices plus
+  the closing point), matching first and last points, valid coordinate ranges,
+  and one of `delivery_zone`, `restricted_zone`, `toll_zone`, or `customer_area`.
+- The API represents each point as `[latitude, longitude]`. PostGIS geometry
+  uses X/Y order, so the repository converts each pair to
+  `[longitude, latitude]` when building the polygon.
+- On a location update, the repository evaluates active geofences using
+  `ST_Covers`. A point on a polygon boundary therefore counts as inside.
+- The first location report records current membership but emits no entry or
+  exit transition. Later reports compare prior membership with the new
+  position: outside → inside is an entry; inside → outside is an exit.
+- Remaining inside or outside does not create another transition. Violations
+  are written for membership transitions; generated alerts are written only
+  when an active rule matches that transition and vehicle.
+
+## Vehicle movement demonstration
+
+Use the **Geofences** page to draw and save a polygon, then use **Vehicles** to
+register a vehicle. In **Alerts**, create an entry/exit rule for that geofence
+and vehicle, or choose all vehicles. On **Tracking**, report an initial
+location outside the polygon, then select a point inside, submit it, and
+submit a point outside. The initial report establishes the baseline; the
+subsequent transitions create history records and matching alert events. Keep
+the **Alerts** page or another authenticated browser session open to see live
+notifications.
+
+The map-click control fills the location form with a selected coordinate; it
+simulates a GPS report and does not move a physical vehicle. Real tracking
+hardware would periodically send its GPS coordinates to the same
+`POST /vehicles/location` endpoint.
+
+## API documentation
+
+The backend listens at `http://127.0.0.1:8080` in local development. The
+Compose frontend proxy is available at `http://127.0.0.1:8081`; prefix backend
+REST paths with `/api` when calling through that proxy (for example,
+`/api/geofences`). Direct backend calls use the paths shown below without
+`/api`.
+
+`POST /auth/login`, `GET /auth/session`, and `POST /auth/logout` are public
+authentication routes. Health and readiness routes are public. Every
+business REST endpoint and `/ws/alerts` requires the session cookie. All REST
+responses, including errors, contain a string-valued `time_ns` field.
+
+| Method | Path | Authentication | Description |
+| --- | --- | --- | --- |
+| `POST` | `/auth/login` | Public | Validate configured operator credentials and set the session cookie. |
+| `GET` | `/auth/session` | Public | Report whether the request has a valid session. |
+| `POST` | `/auth/logout` | Public | Clear the session cookie. |
+| `POST` | `/geofences` | Required | Create a validated polygon geofence. |
+| `GET` | `/geofences` | Required | List geofences; optional `category` filter. |
+| `POST` | `/vehicles` | Required | Register a vehicle. |
+| `GET` | `/vehicles` | Required | List vehicles with latest location and current geofence membership. |
+| `POST` | `/vehicles/location` | Required | Save a location and evaluate geofence transitions. |
+| `GET` | `/vehicles/location/{vehicle_id}` | Required | Get a vehicle's latest location and current membership. |
+| `POST` | `/alerts/configure` | Required | Create a rule for a geofence and optional vehicle. |
+| `GET` | `/alerts` | Required | List configured rules; optional geofence, vehicle, and event-type filters. |
+| `GET` | `/alerts/history` | Required | List persisted generated alerts with filters and pagination. |
+| `PATCH` | `/alerts/{alert_id}/status` | Required | Activate or deactivate a rule by changing only its status. |
+| `GET` | `/violations/history` | Required | List persisted entry/exit transitions with filters and pagination. |
+| `GET` | `/health` | Public | Liveness response. |
+| `GET` | `/ready` | Public | Readiness response that checks database connectivity. |
+| `GET` | `/ws/alerts` (WebSocket) | Required | Receive matching persisted alert events. |
+
+### Request and response examples
+
+Create a geofence. Coordinate pairs are `[latitude, longitude]`; the closing
+pair must equal the first:
+
+```http
+POST /geofences
+Content-Type: application/json
+
 {
-  "name": "Downtown Delivery Zone",
-  "description": "Main delivery area for downtown customers",
+  "name": "Demo delivery area",
+  "description": "A sample polygon for local testing",
+  "category": "delivery_zone",
   "coordinates": [
-    [37.7749, -122.4194],
-    [37.7849, -122.4194],
-    [37.7849, -122.4094],
-    [37.7749, -122.4094],
-    [37.7749, -122.4194]
-  ],
-  "category": "delivery_zone"
+    [12.9716, 77.5946],
+    [12.9726, 77.5946],
+    [12.9726, 77.5956],
+    [12.9716, 77.5956],
+    [12.9716, 77.5946]
+  ]
 }
 ```
 
-**Field Descriptions**:
-- `name` (string, required): Human-readable name for the geofence
-- `description` (string, optional): Detailed description of the geofence purpose
-- `coordinates` (array, required): Array of `[latitude, longitude]` coordinate pairs defining the polygon boundary
-- `category` (string, required): Type of geofence - one of: `delivery_zone`, `restricted_zone`, `toll_zone`, `customer_area`
+The creation response is `201 Created`:
 
-**Validation Rules**:
-- `coordinates`: Array of `[latitude, longitude]` pairs
-- First and last coordinates must be identical (closed polygon)
-- Minimum 4 points (3 unique + 1 closing point)
-- Latitude must be between -90 and 90
-- Longitude must be between -180 and 180
-
-**Response**:
 ```json
 {
-  "id": "geo_123",
-  "name": "Downtown Delivery Zone",
+  "id": "geo_<generated-uuid>",
+  "name": "Demo delivery area",
   "status": "active",
-  "time_ns": "1234567"
+  "time_ns": "123456"
 }
 ```
 
-### Authentication endpoints
+Register a vehicle; all four fields are required:
 
-`POST /auth/login` accepts `{"username":"...","password":"..."}` and sets an
-eight-hour signed `HttpOnly`, `SameSite=Strict` session cookie.
-`GET /auth/session` reports whether the cookie is valid, and
-`POST /auth/logout` clears the browser cookie. The cookie is a custom
-HMAC-SHA256-signed expiry token, not a JWT. Logout does not revoke a copied
-token; it remains valid until its eight-hour expiry. Credentials and the
-signing key are configured only in the backend environment. Every business
-endpoint below and `/ws/alerts` requires the session cookie; `/health` and
-`/ready` are public. Unsafe requests reject mismatched browser Origin/Referer
-metadata; non-browser clients without that metadata remain supported.
-Authentication and error responses include `time_ns`.
+```http
+POST /vehicles
+Content-Type: application/json
 
----
-
-### 2. GET /geofences
-Retrieve all geofences with optional filtering.
-
-**Query Parameters**:
-- `category` (optional): Filter by geofence category
-
-**Example**: `GET /geofences?category=delivery_zone`
-
-**Response**:
-```json
 {
-  "geofences": [
-    {
-      "id": "geo_123",
-      "name": "Downtown Delivery Zone",
-      "description": "Main delivery area for downtown customers",
-      "coordinates": [[37.7749, -122.4194], ...],
-      "category": "delivery_zone",
-      "created_at": "2025-01-15T10:30:00Z"
-    }
-  ],
-  "time_ns": "987654"
-}
-```
-
----
-
-### 3. POST /vehicles
-Register a new vehicle in the system.
-
-**Request Body**:
-```json
-{
-  "vehicle_number": "KA-01-AB-1234",
-  "driver_name": "John Doe",
+  "vehicle_number": "DEMO-TRUCK-01",
+  "driver_name": "Demo Driver",
   "vehicle_type": "truck",
-  "phone": "+1234567890"
+  "phone": "+10000000000"
 }
 ```
 
-**Field Descriptions**:
-- `vehicle_number` (string, required): Unique vehicle registration/identification number
-- `driver_name` (string, required): Name of the assigned driver
-- `vehicle_type` (string, required): Type of vehicle (e.g., truck, car, van, motorcycle)
-- `phone` (string, required): Contact phone number for the driver
+Report a location using the IDs returned by the create requests. The timestamp
+must be ISO 8601/RFC 3339 with a timezone:
 
-**Response**:
-```json
+```http
+POST /vehicles/location
+Content-Type: application/json
+
 {
-  "id": "veh_456",
-  "vehicle_number": "KA-01-AB-1234",
-  "status": "active",
-  "time_ns": "1123456"
+  "vehicle_id": "veh_<generated-uuid>",
+  "latitude": 12.9716,
+  "longitude": 77.5946,
+  "timestamp": "2026-11-12T10:00:00Z"
 }
 ```
 
----
+The response includes the vehicle ID, `location_updated`, its current
+geofences, and `time_ns`. The exact response fields are:
 
-### 4. GET /vehicles
-Retrieve all registered vehicles.
-
-**Response**:
 ```json
 {
-  "vehicles": [
-    {
-      "id": "veh_456",
-      "vehicle_number": "KA-01-AB-1234",
-      "driver_name": "John Doe",
-      "vehicle_type": "truck",
-      "phone": "+1234567890",
-      "status": "active",
-      "created_at": "2025-01-15T09:00:00Z"
-    }
-  ],
-  "time_ns": "876543"
-}
-```
-
----
-
-### 5. POST /vehicles/location
-Update vehicle location and check geofence status. **This endpoint triggers alerts when vehicles enter restricted zones.**
-
-**Request Body**:
-```json
-{
-  "vehicle_id": "veh_456",
-  "latitude": 37.7849,
-  "longitude": -122.4194,
-  "timestamp": "2025-01-15T10:35:00Z"
-}
-```
-
-**Field Descriptions**:
-- `vehicle_id` (string, required): ID of the vehicle being updated
-- `latitude` (float, required): Current latitude position (-90 to 90)
-- `longitude` (float, required): Current longitude position (-180 to 180)
-- `timestamp` (string, required): ISO 8601 timestamp of when the location was recorded
-
-**Response**:
-```json
-{
-  "vehicle_id": "veh_456",
+  "vehicle_id": "veh_<generated-uuid>",
   "location_updated": true,
   "current_geofences": [
     {
-      "geofence_id": "geo_123",
-      "geofence_name": "Downtown Delivery Zone",
+      "geofence_id": "geo_<generated-uuid>",
+      "geofence_name": "Demo delivery area",
       "status": "inside"
     }
   ],
-  "time_ns": "2345678"
+  "time_ns": "123456"
 }
 ```
 
-**Business Logic**:
-- Store location update in database
-- Check if vehicle is inside any geofences
-- Detect entry/exit events by comparing with previous location state
-- **Trigger real-time alerts for configured geofence events** (especially for restricted zones)
-- Return all current geofences containing the vehicle
+Configure a rule with `event_type` set to `entry`, `exit`, or `both`. Omit
+`vehicle_id` to apply the rule to all vehicles:
 
----
+```http
+POST /alerts/configure
+Content-Type: application/json
 
-### 6. GET /vehicles/location/{vehicle_id}
-Get current location and geofence status for a specific vehicle.
-
-**Response**:
-```json
 {
-  "vehicle_id": "veh_456",
-  "vehicle_number": "KA-01-AB-1234",
-  "current_location": {
-    "latitude": 37.7849,
-    "longitude": -122.4194,
-    "timestamp": "2025-01-15T10:35:00Z"
-  },
-  "current_geofences": [
-    {
-      "geofence_id": "geo_123",
-      "geofence_name": "Downtown Delivery Zone",
-      "category": "delivery_zone"
+  "geofence_id": "geo_<generated-uuid>",
+  "vehicle_id": "veh_<generated-uuid>",
+  "event_type": "both"
+}
+```
+
+The configured-rule response contains `alert_id`, `geofence_id`, nullable
+`vehicle_id`, `event_type`, `status`, and `time_ns`. `GET /alerts` returns these
+configured rules; it is distinct from generated-event history at
+`GET /alerts/history`. Rule status updates accept only
+`{"status":"active"}` or `{"status":"inactive"}` and return
+`alert_id`, `status`, and `time_ns`.
+
+Both history endpoints accept optional vehicle/geofence IDs, ISO 8601
+`start_date` and `end_date`, `page`, and `limit`. Alert history also accepts
+`event_type=entry|exit`. Date boundaries are inclusive; results are newest
+first with a deterministic ID tie-breaker. Pagination defaults to page `1`
+and limit `50`; the maximum limit is `500`. Invalid filters return `400`.
+
+`GET /alerts/history` returns `alerts`, `total_count`, `page`, `limit`,
+`total_pages`, `has_previous`, `has_next`, and `time_ns`. Its event records
+contain `event_id`, `event_type`, `timestamp`, nested `vehicle`, `geofence`,
+and `location` objects. `GET /violations/history` has the same pagination
+metadata and returns a `violations` array; it supports vehicle, geofence, and
+date filters but no event-type filter.
+
+The WebSocket alert payload contains `event_id`, `event_type`, `timestamp`,
+`vehicle` (`vehicle_id`, `vehicle_number`, `driver_name`), `geofence`
+(`geofence_id`, `geofence_name`, `category`), and `location` (`latitude`,
+`longitude`). The browser sends the session cookie during the same-origin
+WebSocket handshake and reconnects when the connection closes.
+
+For login and authenticated API smoke-check commands, see
+[Authentication/API smoke checks in SETUP.md](./SETUP.md#authenticationapi-smoke-checks).
+
+## Database design
+
+The numbered migrations enable PostGIS and create the application schema.
+Migrations are administrative operations; the backend uses a restricted
+runtime role. `geofences.polygon` is an SRID 4326 PostGIS polygon with a GiST
+index, and the schema also indexes categories, vehicle location history,
+membership lookups, and event-history lookups.
+
+| Table | Responsibility |
+| --- | --- |
+| `geofences` | Polygon geometry, category, descriptive fields, and status. |
+| `vehicles` | Registered vehicle and driver information. |
+| `vehicle_locations` | Timestamped latitude/longitude reports. |
+| `vehicle_geofence_states` | Current inside/outside membership for each vehicle/geofence pair. |
+| `alert_rules` | Active/inactive event matching rules, optionally scoped to a vehicle. |
+| `violations` | Durable entry/exit transition records. |
+| `alerts` | Durable generated alert payloads and delivery timestamps. |
+
+```mermaid
+erDiagram
+    GEOFENCES ||--o{ VEHICLE_GEOFENCE_STATES : evaluates
+    VEHICLES ||--o{ VEHICLE_GEOFENCE_STATES : has
+    VEHICLES ||--o{ VEHICLE_LOCATIONS : reports
+    GEOFENCES ||--o{ ALERT_RULES : monitors
+    VEHICLES o|--o{ ALERT_RULES : optionally_scopes
+    ALERT_RULES ||--o{ ALERTS : matches
+    VEHICLES ||--o{ ALERTS : generates
+    GEOFENCES ||--o{ ALERTS : occurs_in
+    VEHICLES ||--o{ VIOLATIONS : transitions
+    GEOFENCES ||--o{ VIOLATIONS : boundary
+
+    GEOFENCES {
+        text id PK
+        text category
+        geometry polygon
+        timestamptz created_at
     }
-  ],
-  "time_ns": "876543"
-}
-```
-
----
-
-### 7. POST /alerts/configure
-Configure alert rules for geofence events.
-
-**Request Body**:
-```json
-{
-  "geofence_id": "geo_123",
-  "vehicle_id": "veh_456",
-  "event_type": "entry"
-}
-```
-
-**Field Descriptions**:
-- `geofence_id` (string, required): ID of the geofence to monitor
-- `vehicle_id` (string, optional): ID of specific vehicle to monitor. If omitted, alert applies to all vehicles
-- `event_type` (string, required): Type of event to trigger alert - one of: `entry`, `exit`, `both`
-
-**Response**:
-```json
-{
-  "alert_id": "alert_789",
-  "geofence_id": "geo_123",
-  "vehicle_id": "veh_456",
-  "event_type": "entry",
-  "status": "active",
-  "time_ns": "1567890"
-}
-```
-
----
-
-### 8. GET /alerts
-Retrieve all configured alert rules.
-
-**Query Parameters**:
-- `geofence_id` (optional): Filter alerts by geofence
-- `vehicle_id` (optional): Filter alerts by vehicle
-- `event_type` (optional): Filter by `entry` or `exit`
-
-**Response**:
-```json
-{
-  "alerts": [
-    {
-      "alert_id": "alert_789",
-      "geofence_id": "geo_123",
-      "geofence_name": "Downtown Delivery Zone",
-      "vehicle_id": "veh_456",
-      "vehicle_number": "KA-01-AB-1234",
-      "event_type": "entry",
-      "status": "active",
-      "created_at": "2025-01-15T09:15:00Z"
+    VEHICLES {
+        text id PK
+        text vehicle_number UK
+        text driver_name
     }
-  ],
-  "time_ns": "654321"
-}
-```
-
----
-
-### 9. GET /alerts/history
-Retrieve persisted generated alert events independently from the configured rules.
-
-**Query Parameters**: optional `vehicle_id`, `geofence_id`, `event_type`
-(`entry` or `exit`), `start_date`, `end_date`, `page` (default 1), and
-`limit` (default 50, maximum 500). Dates are ISO 8601 timestamps with a
-timezone and inclusive boundaries.
-
-**Response**:
-```json
-{
-  "alerts": [
-    {
-      "event_id": "alert_789",
-      "event_type": "entry",
-      "timestamp": "2025-01-15T10:35:00Z",
-      "vehicle": {
-        "vehicle_id": "veh_456",
-        "vehicle_number": "KA-01-AB-1234",
-        "driver_name": "John Doe"
-      },
-      "geofence": {
-        "geofence_id": "geo_123",
-        "geofence_name": "Downtown Delivery Zone",
-        "category": "delivery_zone"
-      },
-      "location": { "latitude": 37.7849, "longitude": -122.4194 }
+    VEHICLE_LOCATIONS {
+        text id PK
+        text vehicle_id FK
+        double latitude
+        double longitude
+        timestamptz timestamp
     }
-  ],
-  "total_count": 1,
-  "page": 1,
-  "limit": 50,
-  "total_pages": 1,
-  "has_previous": false,
-  "has_next": false,
-  "time_ns": "3456789"
-}
-```
-
-### 10. PATCH /alerts/{alert_id}/status
-Activate or deactivate a configured rule without changing its matching fields.
-
-Request: `{"status":"active"}` or `{"status":"inactive"}`. The body accepts
-only the `status` property and those exact lowercase values. Malformed input or
-an invalid rule ID returns `400`; a valid ID for a missing rule returns `404`.
-Only the `status` column is granted for runtime updates.
-
----
-
-### 11. GET /violations/history
-Retrieve historical geofence entry/exit events.
-
-**Query Parameters**:
-- `vehicle_id` (optional): Filter by vehicle
-- `geofence_id` (optional): Filter by geofence
-- `start_date` (optional): ISO 8601 format (e.g., `2025-01-01T00:00:00Z`)
-- `end_date` (optional): ISO 8601 format
-- `page` (optional): 1-based page number (default: 1)
-- `limit` (optional): Number of records (default: 50, max: 500)
-
-Date boundaries are inclusive; the frontend interprets date-only filter values
-as UTC midnight for `start_date` and the final microsecond of `end_date`.
-
-**Example**: `GET /violations/history?vehicle_id=veh_456&page=2&limit=100`
-
-**Response**:
-```json
-{
-  "violations": [
-    {
-      "id": "viol_111",
-      "vehicle_id": "veh_456",
-      "vehicle_number": "KA-01-AB-1234",
-      "geofence_id": "geo_123",
-      "geofence_name": "Downtown Delivery Zone",
-      "event_type": "entry",
-      "latitude": 37.7849,
-      "longitude": -122.4194,
-      "timestamp": "2025-01-15T10:35:00Z"
+    VEHICLE_GEOFENCE_STATES {
+        text vehicle_id PK, FK
+        text geofence_id PK, FK
+        boolean is_inside
+        timestamptz updated_at
     }
-  ],
-  "total_count": 245,
-  "page": 2,
-  "limit": 100,
-  "total_pages": 3,
-  "has_previous": true,
-  "has_next": true,
-  "time_ns": "3456789"
-}
+    ALERT_RULES {
+        text id PK
+        text geofence_id FK
+        text vehicle_id FK
+        text event_type
+        text status
+    }
+    ALERTS {
+        text id PK
+        text alert_rule_id FK
+        text vehicle_id FK
+        text geofence_id FK
+        jsonb payload_json
+        timestamptz delivered_at
+    }
+    VIOLATIONS {
+        text id PK
+        text vehicle_id FK
+        text geofence_id FK
+        text event_type
+        timestamptz timestamp
+    }
 ```
 
----
+## Testing and quality
 
-## 🔴 Real-time Alert System
-
-You need to implement a real-time alert notification system. When `POST /vehicles/location` detects that a vehicle has entered or exited a geofenced area (based on configured alert rules), the system should immediately notify connected clients.
-
-### Recommended Approach: WebSocket
-
-**WebSocket Endpoint**: `/ws/alerts`
-
-Implement a WebSocket server that:
-1. Accepts connections from frontend clients
-2. Broadcasts real-time alerts when geofence events occur
-3. Supports multiple concurrent connections
-4. Handles connection lifecycle (connect, disconnect, reconnect)
-
-**WebSocket Message Format**:
-```json
-{
-  "event_id": "evt_999",
-  "event_type": "entry",
-  "timestamp": "2025-01-15T10:35:00Z",
-  "vehicle": {
-    "vehicle_id": "veh_456",
-    "vehicle_number": "KA-01-AB-1234",
-    "driver_name": "John Doe"
-  },
-  "geofence": {
-    "geofence_id": "geo_123",
-    "geofence_name": "Downtown Delivery Zone",
-    "category": "delivery_zone"
-  },
-  "location": {
-    "latitude": 37.7849,
-    "longitude": -122.4194
-  }
-}
-```
-
-**WebSocket Libraries**:
-- Gorilla WebSocket (popular choice for Go)
-- nhooyr.io/websocket
-
-### Alternative Approaches
-
-You may use alternative real-time communication methods if you prefer
-
-<!-- 1. **Server-Sent Events (SSE)**: One-way server-to-client streaming
-2. **Long Polling**: Client repeatedly polls for new events
-3. **HTTP/2 Server Push**: Push notifications over HTTP/2
-4. **Message Queue + Polling**: Store alerts in queue, client polls periodically -->
-
-**Note**: WebSocket is recommended for true bi-directional real-time communication, but you're free to choose the approach that best fits your architecture.
-
-### Integration Requirements
-
-Regardless of the approach chosen:
-- When `POST /vehicles/location` detects an entry/exit event, check for matching alert configurations
-- Generate an alert with the format shown above
-- Deliver the alert to connected clients in real-time
-- Handle the alert delivery asynchronously (don't block the HTTP response)
-- Store all alerts in the database for historical records
-
----
-
-## 🎨 Frontend Requirements
-
-Build a React-based web application with the following capabilities:
-
-### Required Features
-
-#### 1. **Geofence Management**
-- Provide a way to create new geofences with name, description, category, and coordinates
-- Display list of all geofences with filtering by category
-- **Preferred approach**: Interactive map where users can see polygons that define geofence boundaries and vehicle locations.
-
-#### 2. **Vehicle Management**
-- Provide a way to register new vehicles with vehicle number, driver name, vehicle type, and phone
-- Display list of all registered vehicles
-- Show current location and geofence status for each vehicle
-
-#### 3. **Location Updates**
-- Provide a way to update vehicle locations with latitude, longitude, and timestamp
-- Display which geofences the vehicle is currently inside
-- **Preferred approach**: Interactive map where users can click to set vehicle location
-
-#### 4. **Alert Configuration**
-- Provide a way to configure alert rules by selecting geofence, vehicle (optional), and event type
-- Display all configured alert rules
-- Ability to view and manage existing alerts
-
-#### 5. **Real-time Alert Notifications** ⭐
-- Connect to your backend's real-time alert system
-- Display incoming alerts as they occur with:
-  - Vehicle information
-  - Geofence name and category
-  - Event type (entry/exit)
-  - Timestamp and location
-- Recommended: Use toast notifications, alert banners, or a dedicated alerts feed
-
-#### 6. **Violation History**
-- Display historical geofence events
-- Support filtering by vehicle, geofence, and date range
-- Handle pagination for large datasets
-
-### Technical Guidelines
-
-- **Clean, intuitive interface** with clear visual feedback
-- **Loading states** for all API operations
-- **User friendly** with user-friendly UI and messages
-- **Responsive design** that works on different screen sizes
-
-### Recommended Map Integration
-
-For the best user experience, integrate a map library to:
-- Visualize geofences as polygons on a map
-- Show vehicle locations as markers
-- Allow users to input geofences and show directly on the map
-- Allow users to click on the map or throgh inputs to set vehicle locations
-
----
-
-## 📦 Submission Requirements
-
-### 1. Code Repository (GitHub)
-- Push your complete source code to GitHub (backend and frontend in separate folders or repos)
-- Add the following as collaborators (**do not make repo public**):
-  - `vedantp@mapup.ai`
-  - `ajayap@mapup.ai`
-  - `jyotis@mapup.ai`
-  - `tanishqs@mapup.ai`
-  - `naveenn@mapup.ai`
-  - `asijitp@mapup.ai`
-  - `dewanshp@mapup.ai`
-  - `karkuvelpandip@mapup.ai`
-  - `parask@mapup.ai`
-
-### 2. Docker Hub
-- Build and push your backend Docker image
-
-### 3. Deployment
-
-**Backend**: Deploy your containerized backend to any platform that supports Docker
-
-**Frontend**: Deploy your React application to:
-- Vercel
-- Netlify
-- Cloudflare Pages
-
-### 4. Documentation
-
-Include a `SETUP.md` file with:
-- Prerequisites and dependencies
-- Local setup instructions
-- How to run with Docker Compose
-- API testing guide with example curl commands
-- Frontend usage guide
-- Architecture overview (optional)
-
-### 5. Video Submission Requirements
-
-**Duration: 30-45 minutes**
-
-Your video submission is a critical part of this assessment. Structure your video roughly as follows:
-
-| Section                          | Duration  | What to Cover                                                                                                                                                                                                                                                       |
-| -------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **App Demo**                     | 10-12 min | Full working demo — create a geofence on the map, register a vehicle, update its location to trigger an entry/exit event, show the real-time alert arriving in the frontend, view violation history with filters, and demonstrate the Docker setup running locally |
-| **Implementation Deep Dive**     | 12-18 min | Walk through the codebase — project structure, architecture choices, Go backend design, geospatial point-in-polygon logic, WebSocket/SSE alert delivery, database schema, React frontend structure and real-time integration. Show actual code, not slides.         |
-| **Gaps, Improvements & Roadmap** | 10-15 min | What's incomplete and your plan to finish it with time estimates. If complete: edge cases not handled, what you'd refactor with more time, how you'd make it production-ready, and how the system could scale to thousands of vehicles and geofences.                |
-
-**Recording:** Use any screen recording tool (Loom, OBS, etc.). Upload to YouTube/Vimeo (unlisted), Loom, or Google Drive (shared with the collaborator emails listed above) and include the link in your README.
-
-#### Finally, please fill out the google form that you received via email to submit the assessment for review
-
----
-
-## 🎯 Evaluation Criteria
-
-### Functionality
-- ✅ All API endpoints working correctly
-- ✅ Accurate geofence detection (point-in-polygon)
-- ✅ Real-time alerts delivered properly
-- ✅ Frontend integrated with backend APIs
-- ✅ Proper handling of edge cases
-
-### Code Quality 
-- ✅ Clean, readable, well-organized code
-- ✅ Go best practices and idioms
-- ✅ React best practices (hooks, component structure)
-- ✅ Proper error handling
-- ✅ Meaningful variable and function names
-
-### User Experience 
-- ✅ Intuitive interface
-- ✅ Clear visual feedback
-- ✅ Proper error messages
-- ✅ Real-time notifications work smoothly
-
-### Performance
-- ✅ Efficient geospatial queries
-- ✅ Fast location update processing
-- ✅ Proper indexing
-
-### Dockerization & Deployment
-- ✅ Clean Dockerfile
-- ✅ Working docker-compose setup
-- ✅ Successfully deployed and accessible
-
-### Video submission
-- ✅ Clear communication
-- ✅ Technical depth and understanding about the code
-- ✅ Self-awareness about limitations
-
----
-
-## ⚠️ Code Originality
-
-**Your submission must be your original work.** If your code is found to be similar to another candidate's submission, both parties will be disqualified. Do not share your code with others during the assessment period.
-
----
-
-## 🌟 Bonus Points (Optional)
-
-These are not required but will be considered favorably:
-
-- Implement rate limiting on location update endpoints
-- Add API authentication (JWT or API keys)
-- Implement pagination for all list endpoints
-- Add unit tests for critical functions
-
----
-
-## 📚 Resources
-
-- [PostGIS Documentation](https://postgis.net/documentation/)
-
-## Local API and WebSocket demo
-
-Start the normal development PostgreSQL service and Go API, then run from the
-`backend` directory:
+Run backend checks from `backend/`:
 
 ```powershell
-go run ./cmd/demo -seed-only
-go run ./cmd/demo
+go test ./... -count=1
+go vet ./...
+go build ./...
 ```
 
-The seed-only command creates or reuses the clearly named demo vehicle,
-delivery-zone geofence, and entry/exit alert rule through the REST API. It
-refuses to overwrite a conflicting record. The full workflow also reports
-outside, inside, repeated-inside, and outside locations, then verifies
-violations and WebSocket alerts. Each full run intentionally adds two
-transition records; neither command deletes or resets database data. The API
-defaults to `http://127.0.0.1:8080`; set `MAPUP_API_BASE_URL` when the local API
-uses a different address. The demo reads `AUTH_USERNAME` and `AUTH_PASSWORD`
-from the environment and authenticates its REST and WebSocket clients.
+Run frontend checks from `frontend/`:
 
-## Local database runtime role
-
-The backend should connect as the restricted `mapup_app` role, not the
-administrative Compose role `mapup`. Keep `POSTGRES_USER=mapup` for
-administrative migrations and database maintenance. Provision `mapup_app`
-using the steps in [SETUP.md](./SETUP.md); migrations must continue to run as
-an administrator. Do not copy the placeholder runtime password into a real
-environment.
-
-## Authentication
-
-Set `AUTH_USERNAME`, `AUTH_PASSWORD`, and a random `AUTH_SECRET` of at least
-32 bytes in the server environment. `POST /auth/login` exchanges the configured
-credentials for an eight-hour signed, `HttpOnly`, `SameSite=Strict` session
-cookie. `GET /auth/session` checks that cookie, and `POST /auth/logout` clears
-it. The React app keeps no credential or token in browser storage; same-origin
-browser requests and WebSocket connections send the cookie automatically.
-
-All business REST routes and `/ws/alerts` require a valid session. `/health`
-and `/ready` stay public for liveness and readiness probes. The assessment
-implementation has one configured operator identity rather than per-user
-accounts or role tiers. Keep `AUTH_COOKIE_SECURE=false` only for local HTTP
-development; use `true` behind HTTPS in any hosted environment. Do not expose
-the application publicly until TLS termination and deployment settings are
-configured and verified.
-
-Security limitations: the operator password is supplied as a secret
-environment value and checked using a constant-time SHA-256 comparison; it is
-not stored as a bcrypt/Argon2 password hash. Login has no dedicated
-rate-limiter. Logout clears the browser cookie but does not revoke copied
-tokens, and an established WebSocket is authenticated only at its handshake
-and is not revalidated on expiry/logout. Use a managed secret store, add
-account/login throttling, and use server-side revocable sessions before
-public deployment.
-
-## Local Compose deployment
-
-The root Compose file preserves the PostgreSQL service and `postgres_data`
-named volume, and adds a Go API container plus an Nginx-served React production
-build. The frontend is bound to loopback port `8081` by default; the API is
-internal to the Compose network. See [SETUP.md](./SETUP.md) for environment
-configuration, commands, TLS guidance, and the end-to-end demo.
-
-## Production runtime configuration
-
-The root `.env.example` contains local development defaults. Configure production
-values through the deployment platform's secret and environment-variable
-mechanism, not by committing an environment file:
-
-```text
-GIN_MODE=release
-DATABASE_URL=postgres://APP_USER:URL_ENCODED_PASSWORD@DB_HOST:5432/DB_NAME?sslmode=verify-full
-DATABASE_CONNECT_TIMEOUT=5s
-REQUEST_TIMEOUT=15s
-LOCATION_RATE_LIMIT_MAX=120
-LOCATION_RATE_LIMIT_WINDOW=1m
-AUTH_USERNAME=deployment-configured-user
-AUTH_PASSWORD=<deployment secret>
-AUTH_SECRET=<random deployment secret, at least 32 bytes>
-AUTH_COOKIE_SECURE=true
+```powershell
+npm ci
+npm test
+npm run lint
+node ./node_modules/typescript/bin/tsc -b --pretty false
+npm run build
 ```
 
-Use the database provider's CA settings when required. The database connection
-timeout bounds new PostgreSQL connections; the request timeout bounds REST
-handler/database contexts. `/ws/alerts` is deliberately excluded from that
-request deadline so long-lived WebSocket connections remain open. The server
-does not set a global write timeout for the same reason.
+The production build includes the TypeScript project build. PostGIS integration
+tests require `TEST_DATABASE_URL` and `TEST_DATABASE_ADMIN_URL` pointing to the
+same **disposable test database**. Those tests create fixtures and some
+intentionally exercise database failures; never point them at a development
+or production database. See [SETUP.md](./SETUP.md) for test-database setup.
+No test-pass count is asserted here; run the commands against the checkout you
+intend to submit.
 
-Set the frontend API base to `/api` and route `/api/*` and `/ws/*` through the
-same-origin reverse proxy. Terminate TLS at a trusted load balancer or ingress,
-forward HTTP and WebSocket traffic over a private network, and use PostgreSQL
-TLS with certificate verification (`sslmode=verify-full`) for remote databases.
-Location updates are limited per backend process; use an external shared
-limiter if deploying multiple API replicas.
-No external deployment, image publication, or assignment submission has been
-performed from this workspace.
+## Security and design decisions
 
-## Video submission
+- The backend reads `AUTH_USERNAME`, `AUTH_PASSWORD`, `AUTH_SECRET`, and
+  `AUTH_COOKIE_SECURE` from its environment. `AUTH_SECRET` must be at least
+  32 bytes. Login sets an eight-hour HMAC-SHA256 signed expiry cookie named
+  `mapup_session`; it is `HttpOnly`, `SameSite=Strict`, and `Secure` is
+  configurable. The cookie is a custom signed token, not a JWT.
+- This is a single configured operator account, not a multi-user identity or
+  role system. Credentials and signing secrets must be supplied by local
+  environment configuration or a deployment secret store; no real secret
+  belongs in Git.
+- Health and readiness are public. Business REST routes and the WebSocket
+  route require a valid session. Unsafe requests also receive origin/referrer
+  checks when browser metadata is present.
+- Logout clears the browser cookie but does not revoke a copied token before
+  its expiry. Existing WebSocket connections are authenticated at handshake
+  and are not revalidated on logout or expiry. Login has no dedicated
+  rate-limit. The configured password is held as a SHA-256 digest in memory
+  for constant-time comparison; it is not a salted, deliberately slow
+  password hash such as bcrypt or Argon2.
+- The application runtime database role is intended to be restricted and
+  separate from the administrative migration role. Alert-rule status changes
+  use a column-scoped `UPDATE(status)` grant rather than table-wide `UPDATE`.
+  See [SETUP.md](./SETUP.md) for provisioning and grant details.
+- Location updates use a per-vehicle transaction advisory lock and commit
+  location, membership, violations, and alert rows atomically. The location
+  rate limiter is a fixed-window counter shared by the backend process, not a
+  per-client limit. The limiter and WebSocket hub are in-process; multi-instance
+  deployments need shared rate limiting and cross-instance event distribution.
+- Alert dispatch is asynchronous after commit and relies on persisted pending
+  rows. A slow client can cause a pending event to be retried after other
+  clients already received it. The browser suppresses duplicate `event_id`
+  values in memory for up to 500 IDs, but this is not durable acknowledgement,
+  replay, or exactly-once delivery; a reload or later retry can show a duplicate.
+  Reconnection alone does not replay events already marked delivered.
 
-Status: not recorded or uploaded. Add the actual 30–45 minute video URL here
-after it is uploaded and sharing permissions are verified.
+Run the current deployment as a single backend instance. Horizontal scaling
+requires shared rate limiting, coordinated pending-alert claims, and
+cross-instance event distribution. Durable per-client recovery would also
+require an acknowledgement or replay/cursor protocol.
 
----
+These are assessment-scale design choices, not a claim of production
+readiness. Review the security and scaling limitations before any public
+deployment.
 
-## ❓ Questions?
+## Deployment
 
-If you have any questions about the assessment, please reach out to the hiring team at MapUp.
+The supported deployment artifact in this repository is the local Docker
+Compose stack. It builds the Go API and frontend locally, keeps PostgreSQL in
+Compose with the `postgres_data` named volume, serves the React build with
+Nginx, and routes REST and WebSocket traffic to the backend. Compose binds the
+frontend and database ports to loopback by default; it does not publish an
+image or deploy the service.
 
-**Good luck! We're excited to see what you build! 🚀**
+| Submission item | Current value |
+| --- | --- |
+| Frontend deployment | Not deployed — `<FRONTEND_HTTPS_URL>` |
+| Backend deployment | Not deployed — `<BACKEND_HTTPS_URL>` |
+| Backend Docker Hub image | Not published — `<DOCKERHUB_USERNAME>/<IMAGE>:<TAG>` |
+
+Before hosting, configure secrets through the platform, terminate TLS at a
+trusted proxy, set `AUTH_COOKIE_SECURE=true`, route same-origin `/api` and
+`/ws` traffic correctly, and use a private database network with verified TLS
+for remote PostgreSQL. Do not expose the backend or use HTTP publicly.
+
+The assignment also requires a private GitHub repository, nine specified
+collaborators, image publication, backend and frontend deployments, and Google
+Form submission. Verify and complete those external steps manually; this
+README does not claim that they have been done. The collaborator list and
+submission checklist are in [SETUP.md](./SETUP.md).
+
+## Demo video
+
+**Status: not recorded or uploaded.** Add the real 30–45 minute assessment
+video URL here after recording it and verifying its sharing permissions:
+
+`<DEMO_VIDEO_URL>`
+
+A useful outline is a 10–12 minute product walkthrough, a 12–18 minute
+architecture/code walkthrough, and a 10–15 minute discussion of trade-offs,
+limitations, and next steps.
+
+## Future improvements
+
+- Add individual users, roles, password hashing, login throttling, and
+  revocable server-side sessions.
+- Replace process-local rate limiting and WebSocket fan-out with shared
+  infrastructure for multiple API replicas.
+- Add durable WebSocket replay/acknowledgement semantics and operational
+  metrics.
+- Add pagination or bounded queries to geofence, vehicle, and configured-rule
+  lists, and evaluate spatial-query plans as data volume grows.
+- Integrate a real GPS telemetry source and deployment-specific observability,
+  secret management, and TLS configuration.
