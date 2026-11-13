@@ -72,13 +72,15 @@ docker compose down
 
 ## 5. Run backend and frontend directly
 
-For a direct backend run, ensure local PostgreSQL/PostGIS is running, the local database exists, migrations are applied, and `DATABASE_URL` points to that local database.
+The backend launcher starts the Compose PostgreSQL/PostGIS and application-password synchronization services, applies the authentication-session migration if it is missing, then verifies database readiness before starting the Go API. Docker Desktop must be running, and the root `.env` must be configured.
 
 Terminal 1 — backend:
 
 ```powershell
 .\backend\start-backend.ps1
 ```
+
+The database uses a named Docker volume and is preserved when the backend stops. On a fresh volume, the Compose initialization scripts create the schema. On an existing volume, the launcher applies the missing authentication-session migration without resetting the database; other unapplied migrations must still be reviewed and applied manually.
 
 Terminal 2 — frontend:
 

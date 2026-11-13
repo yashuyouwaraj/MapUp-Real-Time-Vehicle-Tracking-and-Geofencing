@@ -36,7 +36,9 @@ $backendEnvironmentKeys = @(
     'REQUEST_TIMEOUT',
     'LOCATION_RATE_LIMIT_MAX',
     'LOCATION_RATE_LIMIT_WINDOW',
-    'POSTGRES_APP_PASSWORD'
+    'POSTGRES_APP_PASSWORD',
+    'POSTGRES_ADMIN_USER',
+    'POSTGRES_DB'
 )
 $environmentValues = @{}
 $seenKeys = @{}
@@ -94,15 +96,54 @@ if ($environmentValues['DATABASE_URL'] -match '\$\{POSTGRES_APP_PASSWORD\}') {
 }
 
 foreach ($key in $environmentValues.Keys) {
-    if ($key -ne 'POSTGRES_APP_PASSWORD') {
+    if ($key -ne 'POSTGRES_APP_PASSWORD' -and
+        $key -ne 'POSTGRES_ADMIN_USER' -and
+        $key -ne 'POSTGRES_DB') {
         [Environment]::SetEnvironmentVariable($key, $environmentValues[$key], 'Process')
     }
 }
+
+$postgresAdminUser = if ([string]::IsNullOrWhiteSpace($environmentValues['POSTGRES_ADMIN_USER'])) { 'mapup' } else { $environmentValues['POSTGRES_ADMIN_USER'] }
+$postgresDatabase = if ([string]::IsNullOrWhiteSpace($environmentValues['POSTGRES_DB'])) { 'geofencing' } else { $environmentValues['POSTGRES_DB'] }
 
 $env:SERVER_HOST = '127.0.0.1'
 $port = if ([string]::IsNullOrWhiteSpace($env:SERVER_PORT)) { '8080' } else { $env:SERVER_PORT }
 if ($port -notmatch '^\d{1,5}$' -or [int]$port -lt 1 -or [int]$port -gt 65535) {
     throw 'SERVER_PORT must be a valid TCP port.'
+}
+
+$dockerCommand = Get-Command docker.exe -ErrorAction SilentlyContinue
+if (-not $dockerCommand) {
+    throw 'Docker Compose is required to start PostgreSQL. Install Docker Desktop, then reopen PowerShell.'
+}
+
+Write-Host 'Starting PostgreSQL/PostGIS and synchronizing the application password...'
+Push-Location $rootDirectory
+try {
+    & $dockerCommand.Source compose up -d postgres app-password-sync
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Unable to start the Compose database services. Check that Docker Desktop is running and the root .env is configured.'
+    }
+
+    Write-Host 'Checking authentication-session schema...'
+    $sessionTableExists = (& $dockerCommand.Source compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -qAt -U $postgresAdminUser -d $postgresDatabase -c "SELECT to_regclass('public.auth_sessions') IS NOT NULL").Trim()
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Unable to check the database schema using the Compose administrator connection.'
+    }
+
+    if ($sessionTableExists -eq 'f') {
+        Write-Host 'Applying missing authentication-session migration...'
+        & $dockerCommand.Source compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U $postgresAdminUser -d $postgresDatabase -f /docker-entrypoint-initdb.d/004_auth_sessions.sql
+        if ($LASTEXITCODE -ne 0) {
+            throw 'Unable to apply backend/migrations/004_auth_sessions.sql.'
+        }
+    }
+    elseif ($sessionTableExists -ne 't') {
+        throw 'The database returned an unexpected result while checking authentication-session schema.'
+    }
+}
+finally {
+    Pop-Location
 }
 
 Push-Location $backendDirectory
@@ -150,7 +191,7 @@ func main() {
 			return
 		}
 		if ctx.Err() != nil {
-			fmt.Fprintln(os.Stderr, "Database is not reachable and ready. Check the local PostgreSQL service and DATABASE_URL in .env.")
+			fmt.Fprintln(os.Stderr, "Database is not reachable and ready. Check Docker Desktop, the Compose database services, and DATABASE_URL in .env.")
 			os.Exit(1)
 		}
 		time.Sleep(time.Second)
@@ -165,7 +206,7 @@ func main() {
         )
         & $goCommand.Source run -mod=readonly $probeFile
         if ($LASTEXITCODE -ne 0) {
-            throw 'Database readiness check failed. No database changes were made.'
+            throw 'Database readiness check failed after starting the Compose database services.'
         }
     }
     finally {
