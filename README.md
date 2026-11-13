@@ -23,7 +23,16 @@ MapUp is a full-stack fleet-monitoring application for managing vehicles, drawin
 
 The frontend is hosted on Vercel, the Go API runs on Render, and PostgreSQL with PostGIS provides persistent application and spatial data storage. The backend image is published on Docker Hub.
 
-> **Access:** The application requires the configured operator credentials. No demo username or password is published in this repository. Never commit credentials, production connection strings, signing secrets, or proxy secrets.
+> **Demo login:** The deployed application uses the following demo operator account:
+>
+> | Field | Value |
+> | --- | --- |
+> | User ID | `mapupadmin` |
+> | Password | `mapupadmin` |
+>
+> This is a shared demo credential for assessment access. Do not reuse it for personal accounts or sensitive environments. Rotate or disable it after the assessment.
+>
+> Never commit production database credentials, connection strings, session-signing secrets, or proxy secrets.
 
 ## Application screenshots
 
@@ -150,7 +159,7 @@ Local URLs:
 - Liveness: http://127.0.0.1:8080/health
 - Readiness: http://127.0.0.1:8080/ready
 
-The app uses the operator credentials configured in the local environment; there is no published default password.
+The local app uses the operator credentials configured in the local environment. The demo login above is for the hosted assessment application.
 
 ### Docker Compose
 
@@ -250,7 +259,7 @@ Use IDs returned by the API rather than the illustrative placeholder above.
 
 ## Security notes
 
-- Never commit `.env`, credentials, database URLs, session-signing secrets, or proxy secrets.
+- Never commit `.env`, production database credentials, database URLs, session-signing secrets, or proxy secrets.
 - Use HTTPS for hosted deployments and keep the session cookie secure flag enabled.
 - Do not expose the database publicly.
 - Do not use production data for demo scripts or integration tests.
