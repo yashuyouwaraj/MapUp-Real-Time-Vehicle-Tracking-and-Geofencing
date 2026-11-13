@@ -1,4 +1,14 @@
-# MapUp — Geofencing & Real-time Vehicle Tracking
+<p align="center">
+  <img src="./frontend/public/mapup-logo.png" alt="MapUp logo" width="180" />
+</p>
+
+<h1 align="center">MapUp — Geofencing & Real-time Vehicle Tracking</h1>
+
+<p align="center">
+  <a href="https://mapup-kappa.vercel.app/">Live application</a> ·
+  <a href="https://mapup-backend-nr59.onrender.com">Backend API</a> ·
+  <a href="https://github.com/yashuyouwaraj/Geofencing-Real-time-Alert-System">Source code</a>
+</p>
 
 MapUp is a full-stack fleet-monitoring application for managing vehicles, drawing geofences, tracking reported locations, detecting zone entry/exit events, and notifying operators in real time.
 
@@ -125,12 +135,12 @@ For local environment configuration, Docker Compose, database initialization, an
 
 Backend:
 ```powershell
-.\backend\start-backend.ps1
+.\\backend\\start-backend.ps1
 ```
 
 Frontend:
 ```powershell
-.\frontend\start-frontend.ps1
+.\\frontend\\start-frontend.ps1
 ```
 
 Local URLs:
