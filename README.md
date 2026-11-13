@@ -273,7 +273,7 @@ Use IDs returned by the API rather than the illustrative placeholder above.
 
 - Frontend: [mapup-kappa.vercel.app](https://mapup-kappa.vercel.app/)
 - Backend: [mapup-backend-nr59.onrender.com](https://mapup-backend-nr59.onrender.com)
-- Docker image: [yashuyouwaraj/mapup-geofencing-backend](https://hub.docker.com/r/yashuyouwaraj/mapup-geofencing-backend) — tag `v1.0.6`
+- Docker image: [yashuyouwaraj/mapup-geofencing-backend](https://hub.docker.com/r/yashuyouwaraj/mapup-geofencing-backend) — tag `v1.0.7`
 
 ---
 
