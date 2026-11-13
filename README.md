@@ -15,6 +15,22 @@ The frontend is hosted on Vercel, the Go API runs on Render, and PostgreSQL with
 
 > **Access:** The application requires the configured operator credentials. No demo username or password is published in this repository. Never commit credentials, production connection strings, signing secrets, or proxy secrets.
 
+## Application screenshots
+
+The screenshots below are stored in [`frontend/public/`](./frontend/public/) and show the main application workflows.
+
+| Overview dashboard | Live vehicle tracking |
+| --- | --- |
+| ![MapUp overview dashboard](./frontend/public/Overview.png) | ![MapUp live vehicle tracking](./frontend/public/LiveTracking.png) |
+
+| Geofence management | Vehicle management |
+| --- | --- |
+| ![MapUp geofence management](./frontend/public/Geofences.png) | ![MapUp vehicle management](./frontend/public/Vechicles.png) |
+
+| Alerts and notifications | Violation history |
+| --- | --- |
+| ![MapUp alerts page](./frontend/public/Alerts.png) | ![MapUp violation history](./frontend/public/ViolationsHistory.png) |
+
 ## Features
 
 - **Geofence management:** Create, view, and filter polygon zones across delivery, restricted, toll, and customer-area categories.
