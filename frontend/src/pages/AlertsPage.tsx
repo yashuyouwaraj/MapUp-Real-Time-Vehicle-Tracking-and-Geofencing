@@ -199,7 +199,10 @@ export default function AlertsPage() {
   const toggleRule = async (rule: AlertRule) => {
     setUpdatingRule(rule.alert_id)
     try {
-      await api.updateAlertStatus(rule.alert_id, rule.status === 'active' ? 'inactive' : 'active')
+      const response = await api.updateAlertStatus(rule.alert_id, rule.status === 'active' ? 'inactive' : 'active')
+      setRules((current) => current.map((item) =>
+        item.alert_id === rule.alert_id ? { ...item, status: response.status } : item,
+      ))
       await load()
     } catch (reason) {
       setError(getErrorMessage(reason))

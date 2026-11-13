@@ -9,9 +9,12 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  FormControl,
   IconButton,
   InputAdornment,
+  MenuItem,
   Snackbar,
+  Select,
   Table,
   TableBody,
   TableCell,
@@ -47,6 +50,8 @@ export default function VehiclesPage() {
   const [saving, setSaving] = useState(false)
   const [selected, setSelected] = useState<Vehicle | null>(null)
   const [toast, setToast] = useState('')
+  const [statusError, setStatusError] = useState('')
+  const [updatingVehicle, setUpdatingVehicle] = useState('')
   const hasLoaded = useRef(false)
 
   const load = useCallback(async () => {
@@ -75,7 +80,7 @@ export default function VehiclesPage() {
   const dataIsStale = stale || (apiOffline && hasLoadedData)
 
   const filtered = useMemo(() => vehicles.filter((vehicle) =>
-    [vehicle.vehicle_number, vehicle.driver_name, vehicle.vehicle_type, vehicle.phone]
+    [vehicle.vehicle_number, vehicle.driver_name, vehicle.vehicle_type, vehicle.phone, vehicle.status]
       .some((value) => value.toLowerCase().includes(search.toLowerCase())),
   ), [vehicles, search])
 
@@ -106,6 +111,24 @@ export default function VehiclesPage() {
       setSaving(false)
     }
   }
+  const updateStatus = async (vehicle: Vehicle, status: 'active' | 'inactive') => {
+    setUpdatingVehicle(vehicle.id)
+    setStatusError('')
+    try {
+      const response = await api.updateVehicleStatus(vehicle.id, status)
+      setVehicles((current) => current.map((item) =>
+        item.id === vehicle.id ? { ...item, status: response.status } : item,
+      ))
+      setSelected((current) => current?.id === vehicle.id
+        ? { ...current, status: response.status }
+        : current)
+      setToast(`Vehicle ${status === 'active' ? 'activated' : 'deactivated'}.`)
+    } catch (reason) {
+      setStatusError(getErrorMessage(reason))
+    } finally {
+      setUpdatingVehicle('')
+    }
+  }
 
   if (loading) return <LoadingState label="Loading vehicle registry" />
   return (
@@ -117,6 +140,7 @@ export default function VehiclesPage() {
         action={<PageAction startIcon={<AddOutlined />} onClick={() => setFormOpen(true)}>Register vehicle</PageAction>}
       />
       {displayError && <ErrorState message={displayError} stale={dataIsStale} onRetry={() => void load()} />}
+      {statusError && <Alert severity="error">{statusError}</Alert>}
       <Card>
         <CardContent>
           <Box className="table-toolbar">
@@ -147,7 +171,22 @@ export default function VehiclesPage() {
                     <TableCell>{vehicle.driver_name}</TableCell>
                     <TableCell>{vehicle.vehicle_type}</TableCell>
                     <TableCell>{vehicle.phone}</TableCell>
-                    <TableCell><StatusLabel status={vehicle.status} /></TableCell>
+                    <TableCell>
+                      <Box className="vehicle-status-control">
+                        <StatusLabel status={vehicle.status} />
+                        <FormControl size="small">
+                          <Select
+                            aria-label={`Status for ${vehicle.vehicle_number}`}
+                            value={vehicle.status}
+                            disabled={updatingVehicle === vehicle.id}
+                            onChange={(event) => void updateStatus(vehicle, event.target.value as 'active' | 'inactive')}
+                          >
+                            <MenuItem value="active">Active</MenuItem>
+                            <MenuItem value="inactive">Inactive</MenuItem>
+                          </Select>
+                        </FormControl>
+                      </Box>
+                    </TableCell>
                     <TableCell>{location ? <span className="tabular-number">{location.latitude.toFixed(4)}, {location.longitude.toFixed(4)}</span> : <Typography variant="caption" color="text.secondary">Not reported</Typography>}</TableCell>
                     <TableCell>{!location ? 'No location' : vehicle.current_geofences.length
                       ? vehicle.current_geofences.map((item) => `${item.geofence_name} · ${item.category.replaceAll('_', ' ')}`).join(', ')

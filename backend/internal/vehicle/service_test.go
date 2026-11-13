@@ -15,6 +15,9 @@ type fakeRepository struct {
 	createErr   error
 	created     models.Vehicle
 	vehicles    []models.Vehicle
+	updated     models.Vehicle
+	updateErr   error
+	updateCalls int
 }
 
 func (r *fakeRepository) Create(_ context.Context, _ models.CreateVehicleInput) (models.Vehicle, error) {
@@ -25,6 +28,17 @@ func (r *fakeRepository) Create(_ context.Context, _ models.CreateVehicleInput) 
 func (r *fakeRepository) List(context.Context) ([]models.Vehicle, error) {
 	r.listCalls++
 	return r.vehicles, nil
+}
+
+func (r *fakeRepository) UpdateStatus(_ context.Context, input models.UpdateVehicleStatusInput) (models.Vehicle, error) {
+	r.updateCalls++
+	if r.updated.ID == "" {
+		r.updated.ID = input.VehicleID
+	}
+	if r.updated.Status == "" {
+		r.updated.Status = input.Status
+	}
+	return r.updated, r.updateErr
 }
 
 func TestCreateRequiresEveryField(t *testing.T) {
@@ -121,6 +135,29 @@ func TestListPropagatesRepositoryError(t *testing.T) {
 	}
 }
 
+func TestUpdateStatusValidatesAndPersistsStatus(t *testing.T) {
+	repository := &fakeRepository{}
+	service := NewService(repository)
+	if _, err := service.UpdateStatus(context.Background(), models.UpdateVehicleStatusInput{
+		VehicleID: "veh_test", Status: "disabled",
+	}); !IsValidationError(err) {
+		t.Fatalf("invalid status error = %v, want validation error", err)
+	}
+	if repository.updateCalls != 0 {
+		t.Fatal("repository called for invalid status")
+	}
+
+	got, err := service.UpdateStatus(context.Background(), models.UpdateVehicleStatusInput{
+		VehicleID: "veh_test", Status: "inactive",
+	})
+	if err != nil {
+		t.Fatalf("UpdateStatus() error = %v", err)
+	}
+	if got.ID != "veh_test" || got.Status != "inactive" || repository.updateCalls != 1 {
+		t.Errorf("UpdateStatus() = %+v, calls = %d", got, repository.updateCalls)
+	}
+}
+
 type errorListRepository struct {
 	err error
 }
@@ -131,4 +168,8 @@ func (*errorListRepository) Create(context.Context, models.CreateVehicleInput) (
 
 func (r *errorListRepository) List(context.Context) ([]models.Vehicle, error) {
 	return nil, r.err
+}
+
+func (*errorListRepository) UpdateStatus(context.Context, models.UpdateVehicleStatusInput) (models.Vehicle, error) {
+	return models.Vehicle{}, nil
 }

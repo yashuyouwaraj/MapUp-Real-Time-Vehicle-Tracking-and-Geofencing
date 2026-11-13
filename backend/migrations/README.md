@@ -6,12 +6,12 @@ creates the application tables and indexes. The schema migration intentionally
 does not use `IF NOT EXISTS`, so accidental reapplication fails instead of
 silently hiding a partially applied migration.
 
-The Compose file mounts migrations 001–004 and fresh-database role/password
+The Compose file mounts migrations 001–005 and fresh-database role/password
 setup scripts into PostgreSQL's `/docker-entrypoint-initdb.d` directory. On an
 empty data directory the scripts run once, in this order: PostGIS, application
 schema, restricted runtime role and base grants, the `alert_rules.status`
-column-only UPDATE grant, authentication sessions, then password setup and
-enabling the role's login.
+column-only UPDATE grant, authentication sessions, password setup and enabling
+the role's login, then the `vehicles.status` column-only UPDATE grant.
 `POSTGRES_ADMIN_USER=mapup` is the recommended initialization/admin setting
 and must not be `mapup_app`. Compose passes it to the image as `POSTGRES_USER`;
 any legacy host `.env` setting named `POSTGRES_USER` is ignored. The backend
@@ -27,8 +27,12 @@ The official image runs these scripts only when initializing an empty data
 directory. Starting Compose against an existing volume does not rerun
 initialization. The backend launcher checks for `public.auth_sessions` and
 applies migration 004 through the Compose administrator connection when it is
-missing. Other unapplied migrations on existing volumes must still be reviewed
-and applied manually. The Compose `app-password-sync` service
+missing. The Compose `vehicle-status-migration` service checks the `mapup_app`
+column-level UPDATE permission on `vehicles.status` and applies migration 005
+through the administrator connection if needed. It runs before the backend
+starts in both Compose and backend-launcher workflows. Other unapplied
+migrations on existing volumes must still be reviewed and applied manually.
+The Compose `app-password-sync` service
 does synchronize the `mapup_app` password from `POSTGRES_APP_PASSWORD` on
 every startup, before the backend starts; it requires `POSTGRES_PASSWORD` to
 remain valid for the existing administrative account. Do not remove the volume

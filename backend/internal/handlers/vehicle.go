@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
@@ -14,6 +15,7 @@ import (
 type VehicleService interface {
 	Create(ctx context.Context, input models.CreateVehicleInput) (models.Vehicle, error)
 	List(ctx context.Context) ([]models.Vehicle, error)
+	UpdateStatus(ctx context.Context, input models.UpdateVehicleStatusInput) (models.Vehicle, error)
 }
 
 type VehicleHandler struct {
@@ -42,6 +44,16 @@ type createVehicleResponse struct {
 type listVehiclesResponse struct {
 	Vehicles []vehicleListItem `json:"vehicles"`
 	TimeNS   string            `json:"time_ns"`
+}
+
+type updateVehicleStatusRequest struct {
+	Status *string `json:"status"`
+}
+
+type updateVehicleStatusResponse struct {
+	ID     string `json:"id"`
+	Status string `json:"status"`
+	TimeNS string `json:"time_ns"`
 }
 
 type vehicleListItem struct {
@@ -128,5 +140,40 @@ func (h *VehicleHandler) List(c *gin.Context) {
 	c.JSON(http.StatusOK, listVehiclesResponse{
 		Vehicles: items,
 		TimeNS:   elapsedNanoseconds(start),
+	})
+}
+
+func (h *VehicleHandler) UpdateStatus(c *gin.Context) {
+	start := time.Now()
+	var request updateVehicleStatusRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		writeGeofenceError(c, http.StatusBadRequest, "invalid JSON request body", start)
+		return
+	}
+	if request.Status == nil {
+		writeGeofenceError(c, http.StatusBadRequest, "status is required", start)
+		return
+	}
+	updated, err := h.service.UpdateStatus(c.Request.Context(), models.UpdateVehicleStatusInput{
+		VehicleID: c.Param("vehicle_id"),
+		Status:    *request.Status,
+	})
+	if err != nil {
+		if vehicle.IsValidationError(err) {
+			writeGeofenceError(c, http.StatusBadRequest, err.Error(), start)
+			return
+		}
+		if errors.Is(err, models.ErrVehicleNotFound) {
+			writeGeofenceError(c, http.StatusNotFound, "vehicle not found", start)
+			return
+		}
+		h.logger.Error("update vehicle status failed", "error", err)
+		writeGeofenceError(c, http.StatusInternalServerError, "unable to update vehicle status", start)
+		return
+	}
+	c.JSON(http.StatusOK, updateVehicleStatusResponse{
+		ID:     updated.ID,
+		Status: updated.Status,
+		TimeNS: elapsedNanoseconds(start),
 	})
 }

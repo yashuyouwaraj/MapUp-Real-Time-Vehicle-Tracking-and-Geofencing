@@ -38,6 +38,7 @@ func IsConflictError(err error) bool {
 type Repository interface {
 	Create(ctx context.Context, input models.CreateVehicleInput) (models.Vehicle, error)
 	List(ctx context.Context) ([]models.Vehicle, error)
+	UpdateStatus(ctx context.Context, input models.UpdateVehicleStatusInput) (models.Vehicle, error)
 }
 
 type Service struct {
@@ -75,4 +76,15 @@ func (s *Service) List(ctx context.Context) ([]models.Vehicle, error) {
 		return nil, fmt.Errorf("list vehicles: %w", err)
 	}
 	return vehicles, nil
+}
+
+func (s *Service) UpdateStatus(ctx context.Context, input models.UpdateVehicleStatusInput) (models.Vehicle, error) {
+	if input.Status != "active" && input.Status != "inactive" {
+		return models.Vehicle{}, &ValidationError{Message: "status must be active or inactive"}
+	}
+	updated, err := s.repository.UpdateStatus(ctx, input)
+	if err != nil {
+		return models.Vehicle{}, fmt.Errorf("update vehicle status: %w", err)
+	}
+	return updated, nil
 }

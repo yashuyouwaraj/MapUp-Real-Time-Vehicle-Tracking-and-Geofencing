@@ -123,6 +123,23 @@ func (r *VehicleRepository) List(ctx context.Context) ([]models.Vehicle, error) 
 	return vehicles, nil
 }
 
+func (r *VehicleRepository) UpdateStatus(ctx context.Context, input models.UpdateVehicleStatusInput) (models.Vehicle, error) {
+	var vehicle models.Vehicle
+	err := r.pool.QueryRow(ctx, `
+		UPDATE vehicles
+		SET status = $2
+		WHERE id = $1
+		RETURNING id, status
+	`, input.VehicleID, input.Status).Scan(&vehicle.ID, &vehicle.Status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return models.Vehicle{}, models.ErrVehicleNotFound
+	}
+	if err != nil {
+		return models.Vehicle{}, fmt.Errorf("update vehicle status: %w", err)
+	}
+	return vehicle, nil
+}
+
 type geofenceMembership struct {
 	id       string
 	name     string

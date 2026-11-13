@@ -66,7 +66,6 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       seenEventIDs.current.clear()
       setAlerts([])
       setNotifications([])
-      setReadNotificationIDs(new Set())
       setNotificationError('')
       setNotificationsLoading(false)
     }

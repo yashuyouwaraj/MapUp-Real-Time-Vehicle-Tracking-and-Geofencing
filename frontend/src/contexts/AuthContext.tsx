@@ -1,6 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api } from '../api/client'
-import { clearNotificationReadState } from '../utils/notificationReadState'
 
 export type AuthStatus = 'loading' | 'authenticated' | 'unauthenticated' | 'unavailable'
 
@@ -64,6 +63,5 @@ export function useAuth() {
 }
 
 function clearNotificationSession() {
-  clearNotificationReadState()
   window.dispatchEvent(new Event('mapup:session-ended'))
 }

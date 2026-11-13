@@ -208,15 +208,19 @@ a { color: inherit; }
 .compact-table th:nth-child(3) { width: 27%; }
 .compact-table th:nth-child(4) { width: 32%; }
 .compact-table .MuiTableCell-root { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.vehicle-registry-table { min-width: 900px !important; table-layout: fixed; }
-.vehicle-registry-table th:nth-child(1) { width: 19%; }
-.vehicle-registry-table th:nth-child(2) { width: 16%; }
-.vehicle-registry-table th:nth-child(3) { width: 12%; }
-.vehicle-registry-table th:nth-child(4) { width: 13%; }
-.vehicle-registry-table th:nth-child(5) { width: 12%; }
-.vehicle-registry-table th:nth-child(6) { width: 22%; }
-.vehicle-registry-table th:nth-child(7) { width: 6%; }
-.vehicle-registry-table td:nth-child(n+2) { white-space: nowrap; }
+.vehicle-registry-table { min-width: 1180px !important; table-layout: fixed; }
+.vehicle-registry-table th:nth-child(1) { width: 15%; }
+.vehicle-registry-table th:nth-child(2) { width: 11%; }
+.vehicle-registry-table th:nth-child(3) { width: 8%; }
+.vehicle-registry-table th:nth-child(4) { width: 10%; }
+.vehicle-registry-table th:nth-child(5) { width: 15%; }
+.vehicle-registry-table th:nth-child(6) { width: 16%; }
+.vehicle-registry-table th:nth-child(7) { width: 19%; }
+.vehicle-registry-table th:nth-child(8) { width: 6%; }
+.vehicle-registry-table td:nth-child(n+2):not(:nth-child(7)) { white-space: nowrap; }
+.vehicle-registry-table td:nth-child(7) { white-space: normal; overflow-wrap: anywhere; }
+.vehicle-status-control { display: flex; align-items: center; gap: 6px; }
+.vehicle-status-control .MuiFormControl-root { min-width: 92px; }
 .geofence-registry-table { min-width: 760px !important; table-layout: fixed; }
 .geofence-registry-table th:nth-child(1) { width: 22%; }
 .geofence-registry-table th:nth-child(2) { width: 18%; }

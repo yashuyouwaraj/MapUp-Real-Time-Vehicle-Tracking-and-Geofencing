@@ -130,6 +130,16 @@ describe('API URL configuration', () => {
     expect(patch).toHaveBeenCalledWith('/alerts/rule_1/status', { status: 'inactive' })
   })
 
+  it('updates vehicle status through the vehicle status endpoint', async () => {
+    const patch = vi.spyOn(apiClient, 'patch').mockResolvedValue({
+      data: { id: 'veh_1', status: 'inactive', time_ns: '2' },
+    })
+
+    await api.updateVehicleStatus('veh_1', 'inactive')
+
+    expect(patch).toHaveBeenCalledWith('/vehicles/veh_1/status', { status: 'inactive' })
+  })
+
   it('requests persisted alert history with date and pagination filters', async () => {
     const request = vi.spyOn(apiClient, 'get').mockResolvedValue({
       data: { alerts: [], total_count: 0, page: 2, limit: 25, total_pages: 0, has_previous: true, has_next: false, time_ns: '1' },

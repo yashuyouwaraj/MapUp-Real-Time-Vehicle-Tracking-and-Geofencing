@@ -12,6 +12,7 @@ import type {
   TimedResponse,
   UpdateVehicleLocationRequest,
   UpdateVehicleLocationResponse,
+  UpdateVehicleStatusResponse,
   UpdateAlertStatusResponse,
   VehicleListResponse,
   VehicleLocationResponse,
@@ -110,6 +111,9 @@ export const api = {
   vehicles: () => getWithRetry<VehicleListResponse>('/vehicles'),
   createVehicle: (input: CreateVehicleRequest) =>
     apiClient.post<CreateVehicleResponse>('/vehicles', input).then(({ data }) => data),
+  updateVehicleStatus: (vehicleID: string, status: 'active' | 'inactive') =>
+    apiClient.patch<UpdateVehicleStatusResponse>(`/vehicles/${encodeURIComponent(vehicleID)}/status`, { status })
+      .then(({ data }) => data),
   vehicleLocation: (vehicleID: string) =>
     getWithRetry<VehicleLocationResponse>(`/vehicles/location/${encodeURIComponent(vehicleID)}`),
   updateVehicleLocation: (input: UpdateVehicleLocationRequest) =>

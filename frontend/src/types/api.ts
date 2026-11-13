@@ -69,6 +69,11 @@ export interface CreateVehicleResponse extends TimedResponse {
   status: string
 }
 
+export interface UpdateVehicleStatusResponse extends TimedResponse {
+  id: string
+  status: 'active' | 'inactive'
+}
+
 export interface VehicleLocation {
   latitude: number
   longitude: number

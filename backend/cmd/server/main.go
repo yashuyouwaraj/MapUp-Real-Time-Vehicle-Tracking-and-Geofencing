@@ -102,6 +102,7 @@ func run(logger *slog.Logger) error {
 	vehicleHandler := handlers.NewVehicleHandler(vehicleService, logger)
 	business.POST("/vehicles", vehicleHandler.Create)
 	business.GET("/vehicles", vehicleHandler.List)
+	business.PATCH("/vehicles/:vehicle_id/status", vehicleHandler.UpdateStatus)
 	alertRepository := repository.NewAlertRepository(pool)
 	alertService := alert.NewService(alertRepository)
 	alertHandler := handlers.NewAlertHandler(alertService, logger)

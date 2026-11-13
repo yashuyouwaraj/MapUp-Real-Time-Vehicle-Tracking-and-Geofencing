@@ -22,6 +22,8 @@ type fakeVehicleService struct {
 	vehicles  []models.Vehicle
 	createErr error
 	listErr   error
+	updated   models.Vehicle
+	updateErr error
 }
 
 func (s fakeVehicleService) Create(context.Context, models.CreateVehicleInput) (models.Vehicle, error) {
@@ -30,6 +32,16 @@ func (s fakeVehicleService) Create(context.Context, models.CreateVehicleInput) (
 
 func (s fakeVehicleService) List(context.Context) ([]models.Vehicle, error) {
 	return s.vehicles, s.listErr
+}
+
+func (s fakeVehicleService) UpdateStatus(_ context.Context, input models.UpdateVehicleStatusInput) (models.Vehicle, error) {
+	if s.updated.ID == "" {
+		s.updated.ID = input.VehicleID
+	}
+	if s.updated.Status == "" {
+		s.updated.Status = input.Status
+	}
+	return s.updated, s.updateErr
 }
 
 func newVehicleTestHandler(service fakeVehicleService) *VehicleHandler {
@@ -165,6 +177,29 @@ func TestListVehicleDatabaseErrorIsGenericAndIncludesTimeNS(t *testing.T) {
 	assertErrorResponseHasTimeNS(t, response)
 	if strings.Contains(response.Body.String(), "database internals") {
 		t.Error("response exposed internal database error")
+	}
+}
+
+func TestUpdateVehicleStatusReturnsPersistedStatus(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.PATCH("/vehicles/:vehicle_id/status", newVehicleTestHandler(fakeVehicleService{}).UpdateStatus)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodPatch, "/vehicles/veh_test/status", strings.NewReader(`{"status":"inactive"}`)))
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d: %s", response.Code, http.StatusOK, response.Body.String())
+	}
+	var result struct {
+		ID     string `json:"id"`
+		Status string `json:"status"`
+		TimeNS string `json:"time_ns"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if result.ID != "veh_test" || result.Status != "inactive" || result.TimeNS == "" {
+		t.Errorf("unexpected response: %+v", result)
 	}
 }
 

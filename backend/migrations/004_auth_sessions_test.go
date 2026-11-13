@@ -10,6 +10,9 @@ import (
 //go:embed 004_auth_sessions.sql
 var authSessionsMigration string
 
+//go:embed 005_vehicle_status_permission.sql
+var vehicleStatusPermissionMigration string
+
 func TestAuthSessionsMigrationUsesNarrowRuntimePrivileges(t *testing.T) {
 	for _, expected := range []string{
 		"CREATE TABLE public.auth_sessions",
@@ -34,6 +37,20 @@ func TestAuthSessionsMigrationUsesNarrowRuntimePrivileges(t *testing.T) {
 		"GRANT ALL ON TABLE public.auth_sessions",
 	} {
 		if strings.Contains(authSessionsMigration, forbidden) {
+			t.Errorf("migration contains broad privilege %q", forbidden)
+		}
+	}
+}
+
+func TestVehicleStatusPermissionMigrationIsColumnScoped(t *testing.T) {
+	if !strings.Contains(vehicleStatusPermissionMigration, "GRANT UPDATE (status) ON TABLE public.vehicles TO mapup_app") {
+		t.Fatal("migration is missing the vehicle status column grant")
+	}
+	for _, forbidden := range []string{
+		"GRANT UPDATE ON TABLE public.vehicles",
+		"GRANT ALL ON TABLE public.vehicles",
+	} {
+		if strings.Contains(vehicleStatusPermissionMigration, forbidden) {
 			t.Errorf("migration contains broad privilege %q", forbidden)
 		}
 	}

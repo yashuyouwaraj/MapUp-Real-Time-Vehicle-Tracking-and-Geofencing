@@ -16,6 +16,7 @@ services:
       - ./backend/migrations/003_alert_rule_status_permission.sql:/docker-entrypoint-initdb.d/003_alert_rule_status_permission.sql:ro
       - ./backend/migrations/004_auth_sessions.sql:/docker-entrypoint-initdb.d/004_auth_sessions.sql:ro
       - ./backend/docker/init/004_set_app_password.sh:/docker-entrypoint-initdb.d/004_set_app_password.sh:ro
+      - ./backend/migrations/005_vehicle_status_permission.sql:/docker-entrypoint-initdb.d/005_vehicle_status_permission.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 5s
@@ -40,6 +41,22 @@ services:
       postgres:
         condition: service_healthy
 
+  vehicle-status-migration:
+    image: postgis/postgis:16-3.4
+    entrypoint: ["/bin/sh", "/usr/local/bin/apply_vehicle_status_permission.sh"]
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-geofencing}
+      POSTGRES_USER: ${POSTGRES_ADMIN_USER:-mapup}
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your local .env file}
+    volumes:
+      - ./backend/docker/init/apply_vehicle_status_permission.sh:/usr/local/bin/apply_vehicle_status_permission.sh:ro
+      - ./backend/migrations/005_vehicle_status_permission.sql:/migrations/005_vehicle_status_permission.sql:ro
+    depends_on:
+      app-password-sync:
+        condition: service_completed_successfully
+
   backend:
     build:
       context: .
@@ -60,6 +77,8 @@ services:
       com.geofencing.app-password-sync: "required"
     depends_on:
       app-password-sync:
+        condition: service_completed_successfully
+      vehicle-status-migration:
         condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/ready"]

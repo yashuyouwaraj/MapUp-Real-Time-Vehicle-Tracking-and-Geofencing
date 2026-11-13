@@ -151,7 +151,7 @@ describe('AppDataProvider', () => {
     expect(screen.getByLabelText('Unread notification count').textContent).toBe('0')
   })
 
-  it('clears notification events and read IDs when the authenticated session ends', async () => {
+  it('clears session events but preserves read IDs when the authenticated session ends', async () => {
     vi.mocked(api.alertHistory).mockResolvedValue({
       ...emptyHistoryResponse(),
       alerts: [alert],
@@ -166,6 +166,6 @@ describe('AppDataProvider', () => {
 
     expect(screen.getByLabelText('Notification IDs').textContent).toBe('')
     expect(screen.getByLabelText('Unread notification count').textContent).toBe('0')
-    await waitFor(() => expect(loadNotificationReadIDs().size).toBe(0))
+    await waitFor(() => expect(loadNotificationReadIDs().has('event-1')).toBe(true))
   })
 })

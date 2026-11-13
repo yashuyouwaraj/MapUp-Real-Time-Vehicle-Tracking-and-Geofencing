@@ -35,7 +35,7 @@ describe('AuthProvider', () => {
     })
   })
 
-  it('moves from unauthenticated to authenticated after login succeeds', async () => {
+  it('preserves notification read state when logging in again', async () => {
     saveNotificationReadIDs(new Set(['old-event']))
     vi.spyOn(api, 'session').mockResolvedValue({ authenticated: false, time_ns: '1' })
     const login = vi.spyOn(api, 'login').mockResolvedValue({ status: 'authenticated', time_ns: '1' })
@@ -44,7 +44,7 @@ describe('AuthProvider', () => {
     await waitFor(() => {
       expect(screen.getByLabelText('Authentication status').textContent).toBe('unauthenticated')
     })
-    expect(loadNotificationReadIDs().size).toBe(0)
+    expect(loadNotificationReadIDs().has('old-event')).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
 
     await waitFor(() => {
@@ -53,7 +53,7 @@ describe('AuthProvider', () => {
     expect(login).toHaveBeenCalledWith('operator', 'test-password')
   })
 
-  it('clears notification read state on logout before another session starts', async () => {
+  it('preserves notification read state on logout for the next login', async () => {
     saveNotificationReadIDs(new Set(['event-1']))
     vi.spyOn(api, 'session').mockResolvedValue({ authenticated: true, time_ns: '1' })
     vi.spyOn(api, 'logout').mockResolvedValue({ status: 'logged_out', time_ns: '2' })
@@ -67,6 +67,6 @@ describe('AuthProvider', () => {
     await waitFor(() => {
       expect(screen.getByLabelText('Authentication status').textContent).toBe('unauthenticated')
     })
-    expect(loadNotificationReadIDs().size).toBe(0)
+    expect(loadNotificationReadIDs().has('event-1')).toBe(true)
   })
 })

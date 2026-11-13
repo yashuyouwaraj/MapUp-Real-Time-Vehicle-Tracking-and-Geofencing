@@ -120,7 +120,7 @@ if (-not $dockerCommand) {
 Write-Host 'Starting PostgreSQL/PostGIS and synchronizing the application password...'
 Push-Location $rootDirectory
 try {
-    & $dockerCommand.Source compose up -d postgres app-password-sync
+    & $dockerCommand.Source compose up -d postgres app-password-sync vehicle-status-migration
     if ($LASTEXITCODE -ne 0) {
         throw 'Unable to start the Compose database services. Check that Docker Desktop is running and the root .env is configured.'
     }

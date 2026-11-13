@@ -47,6 +47,11 @@ type CreateVehicleInput struct {
 	Phone         string
 }
 
+type UpdateVehicleStatusInput struct {
+	VehicleID string
+	Status    string
+}
+
 type UpdateVehicleLocationInput struct {
 	VehicleID string
 	Latitude  float64

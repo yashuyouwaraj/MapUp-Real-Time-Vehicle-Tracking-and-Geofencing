@@ -72,7 +72,7 @@ docker compose down
 
 ## 5. Run backend and frontend directly
 
-The backend launcher starts the Compose PostgreSQL/PostGIS and application-password synchronization services, applies the authentication-session migration if it is missing, then verifies database readiness before starting the Go API. Docker Desktop must be running, and the root `.env` must be configured.
+The backend launcher starts the Compose PostgreSQL/PostGIS and application-password synchronization services, applies missing authentication-session schema and vehicle-status permission changes using the configured database administrator, then verifies database readiness before starting the Go API. Docker Desktop must be running, and the root `.env` must be configured. The vehicle-status permission is also checked and applied automatically by Compose before starting the API.
 
 Terminal 1 — backend:
 
@@ -80,7 +80,7 @@ Terminal 1 — backend:
 .\backend\start-backend.ps1
 ```
 
-The database uses a named Docker volume and is preserved when the backend stops. On a fresh volume, the Compose initialization scripts create the schema. On an existing volume, the launcher applies the missing authentication-session migration without resetting the database; other unapplied migrations must still be reviewed and applied manually.
+The database uses a named Docker volume and is preserved when the backend stops. On a fresh volume, the Compose initialization scripts create the schema and permissions. On an existing volume, the launcher applies the missing authentication-session migration and vehicle-status permission migration without resetting the database; other unapplied migrations must still be reviewed and applied manually.
 
 Terminal 2 — frontend:
 
