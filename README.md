@@ -34,6 +34,10 @@ The frontend is hosted on Vercel, the Go API runs on Render, and PostgreSQL with
 >
 > Never commit production database credentials, connection strings, session-signing secrets, or proxy secrets.
 
+## Assessment demo video
+
+[Watch the MapUp full-stack assessment demo on Loom](https://www.loom.com/share/54e0f386649a453b93a2b22506da3899)
+
 ## Application screenshots
 
 The screenshots below are stored in [`frontend/public/`](./frontend/public/) and show the main application workflows.
