@@ -73,8 +73,8 @@ export function LoginPage({
               {submitting ? <CircularProgress size={20} color="inherit" /> : 'Sign in'}
             </Button>
           </Box>
-          <Button fullWidth sx={{ mt: 1.5 }} onClick={onRegister}>
-            Create an account
+          <Button fullWidth variant="outlined" sx={{ mt: 1.5 }} onClick={onRegister}>
+            Register
           </Button>
         </CardContent>
       </Card>
