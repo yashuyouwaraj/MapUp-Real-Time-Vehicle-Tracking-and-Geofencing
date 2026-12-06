@@ -325,6 +325,8 @@ func verifyRuntimePrivileges(ctx context.Context, tx transaction) error {
 				('alerts UPDATE', has_table_privilege(current_user, 'public.alerts', 'UPDATE')),
 				('auth_sessions SELECT', has_table_privilege(current_user, 'public.auth_sessions', 'SELECT')),
 				('auth_sessions INSERT', has_table_privilege(current_user, 'public.auth_sessions', 'INSERT')),
+				('user_accounts SELECT', has_table_privilege(current_user, 'public.user_accounts', 'SELECT')),
+				('user_accounts INSERT', has_table_privilege(current_user, 'public.user_accounts', 'INSERT')),
 				('revoke_auth_session EXECUTE', has_function_privilege(current_user, 'public.revoke_auth_session(bytea)', 'EXECUTE')),
 				('cleanup_expired_auth_sessions EXECUTE', has_function_privilege(current_user, 'public.cleanup_expired_auth_sessions()', 'EXECUTE'))
 		)

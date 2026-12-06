@@ -45,6 +45,21 @@ describe('API URL configuration', () => {
     expect(request).toHaveBeenCalledWith('/auth/ws-ticket', { public_key: 'public-key' })
   })
 
+  it('submits registration credentials to the public registration endpoint', async () => {
+    const request = vi.spyOn(apiClient, 'post').mockResolvedValue({
+      data: { status: 'registered', time_ns: '1' },
+    })
+    const input = {
+      username: 'fleet_one',
+      email: 'one@example.com',
+      password: 'correct horse battery',
+      confirm_password: 'correct horse battery',
+    }
+
+    await expect(api.register(input)).resolves.toEqual({ status: 'registered', time_ns: '1' })
+    expect(request).toHaveBeenCalledWith('/auth/register', input)
+  })
+
   it('sends geofence boundary coordinates unchanged in latitude-longitude order', async () => {
     const request = vi.spyOn(apiClient, 'post').mockResolvedValue({
       data: { id: 'geo_1', name: 'Test zone', status: 'active', time_ns: '1' },

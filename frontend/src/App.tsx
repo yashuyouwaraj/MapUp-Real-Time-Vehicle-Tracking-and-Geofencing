@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react'
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import {
   Alert,
   Box,
@@ -21,6 +21,7 @@ import { WebSocketProvider, useWebSocket } from './contexts/WebSocketContext'
 import { AuthProvider, useAuth } from './contexts/AuthContext'
 import { AppShell } from './layouts/AppShell'
 import { LoginPage } from './pages/LoginPage'
+import { RegistrationPage } from './pages/RegistrationPage'
 import { api } from './api/client'
 
 const OverviewPage = lazy(() => import('./pages/OverviewPage'))
@@ -44,13 +45,24 @@ export default function App() {
 
 function AuthenticationGate() {
   const auth = useAuth()
+  const location = useLocation()
+  const navigate = useNavigate()
   if (auth.status === 'loading') return <PageLoading />
   if (auth.status !== 'authenticated') {
+    if (location.pathname === '/register') {
+      return (
+        <RegistrationPage
+          onRegister={auth.register}
+          onLogin={() => navigate('/login')}
+        />
+      )
+    }
     return (
       <LoginPage
         unavailable={auth.status === 'unavailable'}
         onLogin={auth.login}
         onRetry={auth.checkSession}
+        onRegister={() => navigate('/register')}
       />
     )
   }

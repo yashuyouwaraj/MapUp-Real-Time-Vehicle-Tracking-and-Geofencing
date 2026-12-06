@@ -7,13 +7,16 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/mail"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"golang.org/x/crypto/bcrypt"
 )
 
 const (
@@ -21,6 +24,8 @@ const (
 	sessionTTL    = 8 * time.Hour
 	signatureSize = sha256.Size
 )
+
+var dummyPasswordHash = []byte("$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy")
 
 type SessionStore interface {
 	Create(context.Context, Session) error
@@ -36,6 +41,7 @@ type Authenticator struct {
 	secure   bool
 	now      func() time.Time
 	sessions SessionStore
+	accounts AccountStore
 }
 
 type Session struct {
@@ -44,7 +50,23 @@ type Session struct {
 	ExpiresAt   time.Time
 }
 
-func New(username, password string, signingKey []byte, secureCookie bool, sessions SessionStore) (*Authenticator, error) {
+type AccountCredential struct {
+	Username     string
+	PasswordHash string
+}
+
+type AccountStore interface {
+	CreateAccount(context.Context, string, string, string) error
+	FindAccountByUsername(context.Context, string) (AccountCredential, bool, error)
+}
+
+func New(
+	username, password string,
+	signingKey []byte,
+	secureCookie bool,
+	sessions SessionStore,
+	accounts ...AccountStore,
+) (*Authenticator, error) {
 	if username == "" || password == "" {
 		return nil, ErrMissingCredentials
 	}
@@ -54,14 +76,18 @@ func New(username, password string, signingKey []byte, secureCookie bool, sessio
 	if sessions == nil {
 		return nil, ErrMissingSessionStore
 	}
-	return &Authenticator{
+	authenticator := &Authenticator{
 		username: username,
 		password: sha256.Sum256([]byte(password)),
 		key:      append([]byte(nil), signingKey...),
 		secure:   secureCookie,
 		now:      time.Now,
 		sessions: sessions,
-	}, nil
+	}
+	if len(accounts) > 0 {
+		authenticator.accounts = accounts[0]
+	}
+	return authenticator, nil
 }
 
 func (a *Authenticator) Middleware() gin.HandlerFunc {
@@ -95,11 +121,34 @@ func (a *Authenticator) Login(c *gin.Context) {
 		return
 	}
 
-	if !a.validCredentials(request.Username, request.Password) {
-		writeError(c, http.StatusUnauthorized, "invalid username or password", start)
+	if a.validCredentials(request.Username, request.Password) {
+		a.createSession(c, start)
 		return
 	}
 
+	if a.accounts == nil {
+		_ = bcrypt.CompareHashAndPassword(dummyPasswordHash, []byte(request.Password))
+		writeError(c, http.StatusUnauthorized, "invalid username or password", start)
+		return
+	}
+	account, found, err := a.accounts.FindAccountByUsername(c.Request.Context(), normalizeUsername(request.Username))
+	if err != nil {
+		writeError(c, http.StatusInternalServerError, "could not authenticate", start)
+		return
+	}
+	passwordHash := dummyPasswordHash
+	if found {
+		passwordHash = []byte(account.PasswordHash)
+	}
+	passwordErr := bcrypt.CompareHashAndPassword(passwordHash, []byte(request.Password))
+	if !found || passwordErr != nil {
+		writeError(c, http.StatusUnauthorized, "invalid username or password", start)
+		return
+	}
+	a.createSession(c, start)
+}
+
+func (a *Authenticator) createSession(c *gin.Context, start time.Time) {
 	createdAt := time.Unix(a.now().Unix(), 0).UTC()
 	expiresAt := createdAt.Add(sessionTTL)
 	token, err := a.sessionToken(createdAt, expiresAt)
@@ -122,6 +171,104 @@ func (a *Authenticator) Login(c *gin.Context) {
 		Status: "authenticated",
 		TimeNS: elapsedNanoseconds(start),
 	})
+}
+
+func (a *Authenticator) Register(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	start := time.Now()
+	if a.accounts == nil {
+		writeError(c, http.StatusInternalServerError, "registration is unavailable", start)
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
+	var request struct {
+		Username        string `json:"username"`
+		Email           string `json:"email"`
+		Password        string `json:"password"`
+		ConfirmPassword string `json:"confirm_password"`
+	}
+	if err := c.ShouldBindJSON(&request); err != nil {
+		writeError(c, http.StatusBadRequest, "valid username, email, password, and confirmation are required", start)
+		return
+	}
+
+	username := normalizeUsername(request.Username)
+	email := normalizeEmail(request.Email)
+	if !validUsername(username) {
+		writeError(c, http.StatusBadRequest, "username must be 3-32 letters, numbers, dots, underscores, or hyphens", start)
+		return
+	}
+	if !validEmail(email) {
+		writeError(c, http.StatusBadRequest, "enter a valid email address", start)
+		return
+	}
+	if len(request.Password) < 12 || len(request.Password) > 72 {
+		writeError(c, http.StatusBadRequest, "password must be between 12 and 72 bytes", start)
+		return
+	}
+	if request.Password != request.ConfirmPassword {
+		writeError(c, http.StatusBadRequest, "passwords do not match", start)
+		return
+	}
+	if username == normalizeUsername(a.username) {
+		writeError(c, http.StatusConflict, "account could not be created", start)
+		return
+	}
+
+	passwordHash, err := bcrypt.GenerateFromPassword([]byte(request.Password), bcrypt.DefaultCost)
+	if err != nil {
+		writeError(c, http.StatusInternalServerError, "could not create account", start)
+		return
+	}
+	err = a.accounts.CreateAccount(c.Request.Context(), username, email, string(passwordHash))
+	if errors.Is(err, ErrAccountAlreadyExists) {
+		writeError(c, http.StatusConflict, "account could not be created", start)
+		return
+	}
+	if err != nil {
+		writeError(c, http.StatusInternalServerError, "could not create account", start)
+		return
+	}
+	c.JSON(http.StatusCreated, timedResponse{
+		Status: "registered",
+		TimeNS: elapsedNanoseconds(start),
+	})
+}
+
+func normalizeUsername(username string) string {
+	return strings.ToLower(strings.TrimSpace(username))
+}
+
+func normalizeEmail(email string) string {
+	return strings.ToLower(strings.TrimSpace(email))
+}
+
+func validUsername(username string) bool {
+	if len(username) < 3 || len(username) > 32 {
+		return false
+	}
+	for i, character := range username {
+		isLetter := character >= 'a' && character <= 'z'
+		isDigit := character >= '0' && character <= '9'
+		isPunctuation := character == '.' || character == '_' || character == '-'
+		if !isLetter && !isDigit && (i == 0 || !isPunctuation) {
+			return false
+		}
+	}
+	return true
+}
+
+func validEmail(email string) bool {
+	if len(email) > 254 || strings.ContainsAny(email, "\r\n\t ") {
+		return false
+	}
+	for _, character := range email {
+		if character > 127 {
+			return false
+		}
+	}
+	parsed, err := mail.ParseAddress(email)
+	return err == nil && parsed.Address == email && strings.Contains(email, "@")
 }
 
 func (a *Authenticator) Session(c *gin.Context) {

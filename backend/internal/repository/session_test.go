@@ -53,6 +53,8 @@ func (row fakeSessionRow) Scan(destinations ...any) error {
 	}
 	for index, value := range row.values {
 		switch destination := destinations[index].(type) {
+		case *string:
+			*destination = value.(string)
 		case *time.Time:
 			*destination = value.(time.Time)
 		case *bool:

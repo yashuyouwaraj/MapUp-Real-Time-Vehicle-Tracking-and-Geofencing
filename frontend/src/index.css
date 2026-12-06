@@ -68,6 +68,7 @@ a { color: inherit; }
 .app-shell { display: flex; min-height: 100vh; }
 .login-page { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--map-bg); }
 .login-card { width: min(100%, 410px); }
+.registration-card { width: min(100%, 450px); }
 .login-card .MuiCardContent-root { padding: 30px !important; }
 .login-brand { display: flex; flex-direction: column; align-items: flex-start; gap: 7px; margin-bottom: 30px; }
 .login-brand .brand-logo { width: 210px; padding: 7px 9px; border-radius: 7px; background: var(--map-sidebar); }

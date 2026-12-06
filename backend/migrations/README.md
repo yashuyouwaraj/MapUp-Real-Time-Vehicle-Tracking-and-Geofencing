@@ -6,6 +6,12 @@ creates the application tables and indexes. The schema migration intentionally
 does not use `IF NOT EXISTS`, so accidental reapplication fails instead of
 silently hiding a partially applied migration.
 
+Migration `006_user_accounts.sql` is embedded and applied by the backend startup
+runner (it is not a PostgreSQL image initialization script). It adds the
+separate account table used by registration/login, stores only bcrypt password
+hashes, enforces unique normalized usernames/emails, and grants the runtime
+role SELECT/INSERT. It does not rewrite existing application tables or records.
+
 The Compose file mounts migrations 001–005 and fresh-database role/password
 setup scripts into PostgreSQL's `/docker-entrypoint-initdb.d` directory. On an
 empty data directory the scripts run once, in this order: PostGIS, application
@@ -40,9 +46,10 @@ Existing databases created before the ledger existed are adopted only when
 their schema proves the migration is complete: migration 001 checks PostGIS;
 002 requires all seven application tables and all twelve named indexes; 003
 and 005 check their column-level grants; 004 checks the auth-session table,
-index, and both functions. Incomplete schemas are not marked applied. The
-runner attempts the migration and fails closed if existing objects conflict;
-it never resets application tables or data.
+index, and both functions. Migration 006 is additive and is applied when no
+account-table migration record exists. Incomplete schemas are not marked
+applied. The runner attempts the migration and fails closed if existing objects
+conflict; it never resets application tables or data.
 
 All current migrations are transaction-safe. Migration 004 has explicit
 `BEGIN`/`COMMIT` for the PostgreSQL image's initialization path; the Go runner
@@ -77,13 +84,14 @@ schema.
 
 The Neon restore uses `pg_restore --no-acl`, so source ACLs are intentionally
 not copied. Recreate the runtime grants with
-`docker/init/002z_create_app_role.sql` and migrations 003–005 as applicable.
+`docker/init/002z_create_app_role.sql` and migrations 003–006 as applicable.
 For the current schema, `mapup_app` needs SELECT/INSERT on geofences, vehicles,
 vehicle locations, alert rules, violations, and auth sessions; SELECT/INSERT/
 UPDATE on vehicle geofence states and alerts; UPDATE on the `status` columns
-of vehicles and alert rules; and EXECUTE on the auth-session functions. The
-current migrations define no sequences (IDs are text values using
-`gen_random_uuid()`), so no sequence grant is expected. Review any extra
+of vehicles and alert rules; SELECT/INSERT on user accounts; and EXECUTE on
+the auth-session functions. The current migrations define no sequences (IDs
+are text values generated with `gen_random_uuid()`), so no sequence grant is
+expected. Review any extra
 restored tables or sequences rather than granting privileges broadly.
 
 ## Coordinate convention

@@ -14,6 +14,13 @@ export interface ApiErrorResponse extends TimedResponse {
   message: string
 }
 
+export interface RegisterAccountRequest {
+  username: string
+  email: string
+  password: string
+  confirm_password: string
+}
+
 export interface Geofence {
   id: string
   name: string

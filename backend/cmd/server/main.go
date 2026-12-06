@@ -62,6 +62,7 @@ func run(logger *slog.Logger) error {
 	}
 
 	sessionRepository := repository.NewSessionRepository(pool)
+	accountRepository := repository.NewAccountRepository(pool)
 	sessionCheckCtx, cancelSessionCheck := context.WithTimeout(context.Background(), 5*time.Second)
 	err = sessionRepository.CheckSchema(sessionCheckCtx)
 	cancelSessionCheck()
@@ -74,6 +75,7 @@ func run(logger *slog.Logger) error {
 		cfg.AuthSigningKey,
 		cfg.AuthCookieSecure,
 		sessionRepository,
+		accountRepository,
 	)
 	if err != nil {
 		return fmt.Errorf("configure authentication: %w", err)
@@ -93,6 +95,12 @@ func run(logger *slog.Logger) error {
 	router.GET("/health", handlers.Health)
 	router.GET("/ready", handlers.Readiness(pool))
 	router.POST("/auth/login", authenticator.Login)
+	registrationLimiter := ratelimit.NewKeyedWindowLimiter(5, time.Hour, 10000)
+	router.POST(
+		"/auth/register",
+		auth.RegistrationRateLimit(registrationLimiter, cfg.VercelProxySecret),
+		authenticator.Register,
+	)
 	router.GET("/auth/session", authenticator.Session)
 	router.POST("/auth/logout", authenticator.LogoutHandler(func(session auth.Session) {
 		ticketStore.RevokeSession(session)

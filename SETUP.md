@@ -95,7 +95,7 @@ Typical local addresses:
 - Liveness: http://127.0.0.1:8080/health
 - Readiness: http://127.0.0.1:8080/ready
 
-Sign in with the local operator credentials configured in `.env`. There is no default published password.
+Sign in with the local operator credentials configured in `.env`, or create a user account from the sign-in page. User accounts and the environment-configured operator use the same session and application access. There is no default local password.
 
 ## 6. Run tests and quality checks
 
@@ -132,6 +132,26 @@ The frontend lint script uses Oxlint. Run the commands from the relevant project
 - `GET /violations/history` lists historical geofence transitions.
 - `/ws/alerts` delivers matching live alert events to authenticated clients.
 
+### User registration
+
+The public `POST /auth/register` endpoint accepts `username`, `email`,
+`password`, and `confirm_password`. Usernames are trimmed and lowercased
+(3–32 letters, numbers, dots, underscores, or hyphens); emails are trimmed and
+lowercased; and passwords must match and be 12–72 bytes. Email and username
+uniqueness is enforced by PostgreSQL. Passwords are stored only as bcrypt
+hashes. Duplicate username/email responses use the same generic message.
+Registration is limited to five attempts per observed client address per hour,
+per backend instance. When the trusted Vercel proxy secret is configured, the
+limiter uses the rightmost forwarded address only on requests carrying that
+secret, so an untrusted leading address cannot change the limit key.
+
+After registration, users can sign in through the existing `POST /auth/login`
+endpoint. Registration does not automatically sign users in. User accounts
+currently have the same application permissions as the configured operator;
+there is no separate role or email-verification workflow. The existing
+`AUTH_USERNAME` / `AUTH_PASSWORD` login remains available and its credentials
+stay in backend environment settings, never in the frontend.
+
 ## 8. Safe local testing
 
 Use a dedicated local or disposable test database. Never run seed/demo utilities or integration tests against the hosted production database. PostGIS integration tests may create and clean up fixture rows; configure their test database variables only for a disposable database.
@@ -142,11 +162,11 @@ For a repeatable local movement demonstration, create a test geofence and vehicl
 
 Before any schema-dependent checks or opening the HTTP listener, the backend applies the embedded numbered SQL migrations in order. Applied filenames and SHA-256 checksums are recorded in `public.schema_migrations`. The runner holds a transaction-scoped PostgreSQL advisory lock while applying and recording migrations in one transaction. Concurrent instances wait for the lock; failed migrations roll back and stop startup. The failure log includes the migration filename and database error, never the connection URL.
 
-Existing databases without a migration ledger are adopted only when the schema proves a migration is already complete: PostGIS for 001; all seven application tables plus all twelve expected indexes for 002; the status grant for 003/005; and the auth-session table, index, and functions for 004. Missing migrations run normally. Partial or inconsistent schema is not treated as applied: the migration attempt fails and the transaction rolls back for inspection. No application tables or data are reset or recreated.
+Existing databases without a migration ledger are adopted only when the schema proves a migration is already complete: PostGIS for 001; all seven application tables plus all twelve expected indexes for 002; the status grant for 003/005; and the auth-session table, index, and functions for 004. Migration 006 adds a separate user-account table with unique normalized username/email constraints; the runner applies it to existing databases without modifying existing fleet, geofence, membership, violation, alert, or session data. Missing migrations run normally. Partial or inconsistent schema is not treated as applied: the migration attempt fails and the transaction rolls back for inspection. No application tables or data are reset or recreated.
 
 All current migrations can run in a PostgreSQL transaction. Migration 004 has explicit `BEGIN`/`COMMIT` for the PostgreSQL image's initialization-script path; the startup runner removes only those outer wrapper lines and executes its statements in the shared migration transaction. The PostGIS extension itself must be available and enabled by a role permitted to install it; if the configured role cannot install it, startup fails explicitly and a database administrator must provision PostGIS.
 
-The role in `DATABASE_URL` must be able to create objects in the `public` schema (including `schema_migrations` and, when needed, `auth_sessions`) and must have the application table/function privileges. The status migrations also need to apply their narrow column grants when those grants are missing, so the migration connection must have the appropriate ownership or grant option. The Compose role setup grants `CREATE` on `public` to `mapup_app`; for an existing hosted database, a database administrator must ensure equivalent privileges before deploying. The app-password synchronization service applies the schema `CREATE` grant on existing Compose volumes as well. Do not solve a permission error by using a superuser as the application role.
+The role in `DATABASE_URL` must be able to create objects in the `public` schema (including `schema_migrations`, `auth_sessions`, and `user_accounts`) and must have the application table/function privileges. Migration 006 grants `mapup_app` SELECT/INSERT on `user_accounts`; the migration runner verifies those privileges for its connected role. The status migrations also need to apply their narrow column grants when those grants are missing, so the migration connection must have the appropriate ownership or grant option. The Compose role setup grants `CREATE` on `public` to `mapup_app`; for an existing hosted database, a database administrator must ensure equivalent privileges before deploying. The app-password synchronization service applies the schema `CREATE` grant on existing Compose volumes as well. Do not solve a permission error by using a superuser as the application role.
 
 For a hosted database that uses `mapup_app`, a database administrator can grant the required schema access with:
 

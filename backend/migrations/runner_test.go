@@ -23,6 +23,7 @@ func TestLoadMigrationsReturnsNumberedFilesInOrder(t *testing.T) {
 		"003_alert_rule_status_permission.sql",
 		"004_auth_sessions.sql",
 		"005_vehicle_status_permission.sql",
+		"006_user_accounts.sql",
 	}
 	if len(got) != len(want) {
 		t.Fatalf("loaded %d migrations, want %d", len(got), len(want))
@@ -103,7 +104,7 @@ func TestRunSkipsMigrationsAlreadyRecordedWithMatchingChecksums(t *testing.T) {
 	}
 }
 
-func TestRunAdoptsCompleteLegacySchemaWithoutReplayingDDL(t *testing.T) {
+func TestRunAdoptsLegacySchemaAndAppliesNewAccountMigration(t *testing.T) {
 	tx := newFakeTransaction()
 	tx.legacyApplied = map[string]bool{
 		"001_enable_postgis.sql":               true,
@@ -115,11 +116,11 @@ func TestRunAdoptsCompleteLegacySchemaWithoutReplayingDDL(t *testing.T) {
 	if err := run(context.Background(), fakeBeginner{tx: tx}, slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))); err != nil {
 		t.Fatalf("run() error = %v", err)
 	}
-	if len(tx.migrationSQL) != 0 {
-		t.Fatalf("replayed %d migration SQL files for a complete legacy schema", len(tx.migrationSQL))
+	if len(tx.migrationSQL) != 1 || !strings.Contains(tx.migrationSQL[0], "CREATE TABLE public.user_accounts") {
+		t.Fatalf("applied migration SQL = %d, want only the user account migration", len(tx.migrationSQL))
 	}
-	if len(tx.recorded) != len(tx.legacyApplied) {
-		t.Fatalf("recorded %d legacy migrations, want %d", len(tx.recorded), len(tx.legacyApplied))
+	if len(tx.recorded) != len(tx.legacyApplied)+1 {
+		t.Fatalf("recorded %d migrations, want all legacy migrations plus the new account migration", len(tx.recorded))
 	}
 	if !tx.committed {
 		t.Fatal("legacy migration records were not committed")
@@ -217,6 +218,7 @@ func (tx *fakeTransaction) Exec(_ context.Context, query string, args ...any) (p
 		strings.Contains(query, "CREATE TABLE geofences") ||
 		strings.Contains(query, "GRANT UPDATE (status)") ||
 		strings.Contains(query, "CREATE TABLE public.auth_sessions") ||
+		strings.Contains(query, "CREATE TABLE public.user_accounts") ||
 		strings.Contains(query, "GRANT UPDATE (status) ON TABLE public.vehicles") {
 		tx.migrationSQL = append(tx.migrationSQL, query)
 	}

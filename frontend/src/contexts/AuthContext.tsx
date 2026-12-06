@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api } from '../api/client'
+import type { RegisterAccountRequest } from '../types/api'
 
 export type AuthStatus = 'loading' | 'authenticated' | 'unauthenticated' | 'unavailable'
 
@@ -7,6 +8,7 @@ interface AuthContextValue {
   status: AuthStatus
   checkSession: () => Promise<void>
   login: (username: string, password: string) => Promise<void>
+  register: (input: RegisterAccountRequest) => Promise<void>
   logout: () => Promise<void>
 }
 
@@ -36,6 +38,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setStatus('authenticated')
   }, [])
 
+  const register = useCallback(async (input: RegisterAccountRequest) => {
+    await api.register(input)
+  }, [])
+
   const logout = useCallback(async () => {
     await api.logout()
     clearNotificationSession()
@@ -52,7 +58,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('mapup:unauthorized', handleUnauthorized)
   }, [checkSession])
 
-  const value = useMemo(() => ({ status, checkSession, login, logout }), [status, checkSession, login, logout])
+  const value = useMemo(
+    () => ({ status, checkSession, login, register, logout }),
+    [status, checkSession, login, register, logout],
+  )
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
 

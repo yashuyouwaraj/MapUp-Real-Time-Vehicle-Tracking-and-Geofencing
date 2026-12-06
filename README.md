@@ -64,7 +64,7 @@ The screenshots below are stored in [`frontend/public/`](./frontend/public/) and
 - **Configurable alert rules:** Configure entry, exit, or both event types for a specific vehicle or all vehicles.
 - **Live notifications:** Deliver generated alert events to connected clients over authenticated WebSockets, with a notification center for recent events and read/unread state.
 - **History:** Review generated alert history and violation history separately, with filters and pagination.
-- **Authentication:** Protect application routes and WebSocket access using signed session cookies and short-lived WebSocket connection tickets.
+- **Authentication:** Register user accounts with unique usernames and emails, then use the existing signed session-cookie and short-lived WebSocket-ticket system. The environment-configured operator login remains supported.
 - **Responsive UI:** Dashboard pages for Overview, Tracking, Geofences, Vehicles, Alerts, and Violations.
 
 ## Technology stack
@@ -183,7 +183,8 @@ The backend REST API is hosted at `https://mapup-backend-nr59.onrender.com`. Bus
 
 | Method | Route | Purpose |
 | --- | --- | --- |
-| POST | `/auth/login` | Authenticate the configured operator |
+| POST | `/auth/register` | Register a user account |
+| POST | `/auth/login` | Authenticate an account or the configured environment operator |
 | GET | `/auth/session` | Check the current session |
 | POST | `/auth/logout` | Revoke the current session |
 | POST | `/auth/ws-ticket` | Issue a short-lived WebSocket ticket |

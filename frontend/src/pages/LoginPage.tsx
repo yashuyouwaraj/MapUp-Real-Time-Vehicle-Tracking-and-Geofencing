@@ -6,10 +6,12 @@ export function LoginPage({
   unavailable,
   onLogin,
   onRetry,
+  onRegister,
 }: {
   unavailable: boolean
   onLogin: (username: string, password: string) => Promise<void>
   onRetry: () => Promise<void>
+  onRegister: () => void
 }) {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -71,6 +73,9 @@ export function LoginPage({
               {submitting ? <CircularProgress size={20} color="inherit" /> : 'Sign in'}
             </Button>
           </Box>
+          <Button fullWidth sx={{ mt: 1.5 }} onClick={onRegister}>
+            Create an account
+          </Button>
         </CardContent>
       </Card>
     </Box>

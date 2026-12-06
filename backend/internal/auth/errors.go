@@ -9,4 +9,5 @@ var (
 	ErrInvalidWebSocketPublicKey = errors.New("invalid WebSocket proof-of-possession public key")
 	ErrSessionRevoked            = errors.New("authentication session has been revoked")
 	ErrMissingSessionStore       = errors.New("persistent authentication session store is required")
+	ErrAccountAlreadyExists      = errors.New("account could not be created")
 )

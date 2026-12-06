@@ -9,6 +9,7 @@ import type {
   CreateVehicleRequest,
   CreateVehicleResponse,
   GeofenceListResponse,
+  RegisterAccountRequest,
   TimedResponse,
   UpdateVehicleLocationRequest,
   UpdateVehicleLocationResponse,
@@ -95,6 +96,8 @@ export const api = {
   login: (username: string, password: string) =>
     apiClient.post<{ status: string; time_ns: string }>('/auth/login', { username, password })
       .then(({ data }) => data),
+  register: (input: RegisterAccountRequest) =>
+    apiClient.post<{ status: string; time_ns: string }>('/auth/register', input).then(({ data }) => data),
   logout: () =>
     apiClient.post<{ status: string; time_ns: string }>('/auth/logout').then(({ data }) => data),
   websocketTicket: (publicKey: string) =>
