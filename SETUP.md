@@ -72,7 +72,7 @@ docker compose down
 
 ## 5. Run backend and frontend directly
 
-The backend launcher starts the Compose PostgreSQL/PostGIS and application-password synchronization services, applies missing authentication-session schema and vehicle-status permission changes using the configured database administrator, then verifies database readiness before starting the Go API. Docker Desktop must be running, and the root `.env` must be configured. The vehicle-status permission is also checked and applied automatically by Compose before starting the API.
+The backend launcher starts the Compose PostgreSQL/PostGIS and application-password synchronization services, then starts the Go API. The API applies and verifies its ordered migrations under an advisory lock before running schema-dependent checks or opening the HTTP listener. Docker Desktop must be running, and the root `.env` must be configured.
 
 Terminal 1 — backend:
 
@@ -80,7 +80,7 @@ Terminal 1 — backend:
 .\backend\start-backend.ps1
 ```
 
-The database uses a named Docker volume and is preserved when the backend stops. On a fresh volume, the Compose initialization scripts create the schema and permissions. On an existing volume, the launcher applies the missing authentication-session migration and vehicle-status permission migration without resetting the database; other unapplied migrations must still be reviewed and applied manually.
+The database uses a named Docker volume and is preserved when the backend stops. On a fresh volume, the Compose initialization scripts create the schema and permissions; the backend records the completed migrations on first start. On an existing volume, the backend safely adopts complete legacy migrations and applies missing ones transactionally without resetting application tables or data. See [Backend startup migrations](#9-backend-startup-migrations) for required database-role permissions and backup guidance.
 
 Terminal 2 — frontend:
 
@@ -138,9 +138,29 @@ Use a dedicated local or disposable test database. Never run seed/demo utilities
 
 For a repeatable local movement demonstration, create a test geofence and vehicle in the local app, configure an alert rule, report an initial location outside the polygon, then report a location inside and finally outside. This demonstrates baseline initialization, entry, and exit.
 
-## 9. Render PostgreSQL to Neon PostgreSQL
+## 9. Backend startup migrations
 
-This runbook does not connect to either database or change production configuration. Run it only after confirming the Neon target database is new and empty (or use a new Neon branch/database). Do not restore over a database containing data you need: the commands intentionally omit `--clean` and `--create`. If a restore fails partway, stop and inspect the target; do not rerun or drop/replace it without confirming what it contains.
+Before any schema-dependent checks or opening the HTTP listener, the backend applies the embedded numbered SQL migrations in order. Applied filenames and SHA-256 checksums are recorded in `public.schema_migrations`. The runner holds a transaction-scoped PostgreSQL advisory lock while applying and recording migrations in one transaction. Concurrent instances wait for the lock; failed migrations roll back and stop startup. The failure log includes the migration filename and database error, never the connection URL.
+
+Existing databases without a migration ledger are adopted only when the schema proves a migration is already complete: PostGIS for 001; all seven application tables plus all twelve expected indexes for 002; the status grant for 003/005; and the auth-session table, index, and functions for 004. Missing migrations run normally. Partial or inconsistent schema is not treated as applied: the migration attempt fails and the transaction rolls back for inspection. No application tables or data are reset or recreated.
+
+All current migrations can run in a PostgreSQL transaction. Migration 004 has explicit `BEGIN`/`COMMIT` for the PostgreSQL image's initialization-script path; the startup runner removes only those outer wrapper lines and executes its statements in the shared migration transaction. The PostGIS extension itself must be available and enabled by a role permitted to install it; if the configured role cannot install it, startup fails explicitly and a database administrator must provision PostGIS.
+
+The role in `DATABASE_URL` must be able to create objects in the `public` schema (including `schema_migrations` and, when needed, `auth_sessions`) and must have the application table/function privileges. The status migrations also need to apply their narrow column grants when those grants are missing, so the migration connection must have the appropriate ownership or grant option. The Compose role setup grants `CREATE` on `public` to `mapup_app`; for an existing hosted database, a database administrator must ensure equivalent privileges before deploying. The app-password synchronization service applies the schema `CREATE` grant on existing Compose volumes as well. Do not solve a permission error by using a superuser as the application role.
+
+For a hosted database that uses `mapup_app`, a database administrator can grant the required schema access with:
+
+```sql
+GRANT USAGE, CREATE ON SCHEMA public TO mapup_app;
+```
+
+Apply this only after confirming `mapup_app` is the configured runtime role. The role must already hold the listed table/function grants and sufficient privilege to apply the two conditional status grants.
+
+Take and verify a database backup before deploying a schema change. The repository-specific `pg_dump` and verification commands are in the Render-to-Neon runbook below; for a non-Neon deployment, use the same custom-format backup approach with its protected database URL environment variable. Review migration SQL and ensure the production database has a recoverable backup before rollout.
+
+## 10. Render PostgreSQL to Neon PostgreSQL
+
+This runbook does not connect to either database or change production configuration. Run it only after confirming the Neon target database is new and empty (or use a new Neon branch/database). Do not restore over a database containing data you need: the commands intentionally omit `--clean` and `--create`. If a restore fails partway, stop and inspect the target; do not rerun or drop/replace it without confirming what it contains. The backend startup migration runner will track/adopt the restored schema and apply genuinely missing migrations before serving.
 
 ### Required write freeze
 
@@ -198,27 +218,11 @@ pg_restore --exit-on-error --no-owner --no-acl --dbname="$env:NEON_DIRECT_DATABA
 if ($LASTEXITCODE -ne 0) { throw 'Restore failed. Stop and inspect the target; do not rerun or clean it blindly.' }
 ```
 
-This is a full database dump: it should contain the existing tables, indexes, data, and PostGIS extension metadata. Do not replay migrations `001_enable_postgis.sql` or `002_application_schema.sql` over a successful restore. The repository has no migration-version table. Inspect the restored schema and apply only confirmed missing migrations:
+This is a full database dump: it should contain the existing tables, indexes, data, and PostGIS extension metadata. Do not replay migrations `001_enable_postgis.sql` or `002_application_schema.sql` over a successful restore. On the first backend startup after restore, the runner creates the migration ledger and adopts migrations whose complete schema signatures exist; it applies an absent auth-session migration or permission grant only when needed. If schema inspection finds a partial signature, stop and resolve it before starting the backend.
 
-- `003_alert_rule_status_permission.sql` and `005_vehicle_status_permission.sql` are grants; run them after the application role exists.
-- `004_auth_sessions.sql` creates a table, index, and functions and is **not idempotent**. Run it only if `auth_sessions` and its related objects are all absent. If only some objects exist, stop and inspect rather than rerunning it.
 - If an existing `mapup_app` role is present in the Neon project, stop and review it before running the local role setup script. Neon role-creation permissions vary by project; confirm the target owner can create the intended restricted application role before proceeding.
 
-For a fresh target without `auth_sessions`, first inspect for any partial objects, then apply migration 004 only when all of them are absent:
-
-```powershell
-psql -X -v ON_ERROR_STOP=1 --dbname="$env:NEON_DIRECT_DATABASE_URL" -c "SELECT to_regclass('public.auth_sessions') AS auth_sessions, to_regclass('public.auth_sessions_expires_at_idx') AS auth_sessions_index, to_regprocedure('public.revoke_auth_session(bytea)') AS revoke_function, to_regprocedure('public.cleanup_expired_auth_sessions()') AS cleanup_function;"
-```
-
-If all four values are null, apply the migration as the target administrator:
-
-```powershell
-Get-Content -Raw backend\migrations\004_auth_sessions.sql |
-  psql -X -v ON_ERROR_STOP=1 --dbname="$env:NEON_DIRECT_DATABASE_URL"
-if ($LASTEXITCODE -ne 0) { throw 'Migration 004 failed; inspect the target before taking further action.' }
-```
-
-After confirming no conflicting `mapup_app` role exists, create the restricted role and base grants using the repository’s existing setup script. Set `POSTGRES_DB` to the actual Neon database name locally; this is used by the script and is not a credential. Set a login password interactively with `psql`—do not put it in the command, URL, or documentation:
+After confirming no conflicting `mapup_app` role exists, create the restricted role and base grants using the repository’s existing setup script. Set `POSTGRES_DB` to the actual Neon database name locally; this is used by the script and is not a credential. The role script also grants `CREATE` on `public`, which is required for startup migrations. Set a login password interactively with `psql`—do not put it in the command, URL, or documentation:
 
 ```powershell
 $env:POSTGRES_DB = '<your Neon database name>'

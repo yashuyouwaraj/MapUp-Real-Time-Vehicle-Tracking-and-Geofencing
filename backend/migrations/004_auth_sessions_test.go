@@ -62,6 +62,7 @@ func TestRuntimeRoleInitializationIncludesConditionalSessionGrants(t *testing.T)
 		t.Fatalf("read role initialization script: %v", err)
 	}
 	for _, expected := range []string{
+		"GRANT CREATE ON SCHEMA public TO mapup_app",
 		"to_regclass('public.auth_sessions')",
 		"GRANT SELECT, INSERT ON TABLE public.auth_sessions TO mapup_app",
 		"to_regprocedure('public.revoke_auth_session(bytea)')",

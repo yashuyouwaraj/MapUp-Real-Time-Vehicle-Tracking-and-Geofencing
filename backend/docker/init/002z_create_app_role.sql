@@ -29,6 +29,7 @@ ALTER ROLE mapup_app
 
 GRANT CONNECT ON DATABASE :"database_name" TO mapup_app;
 GRANT USAGE ON SCHEMA public TO mapup_app;
+GRANT CREATE ON SCHEMA public TO mapup_app;
 GRANT SELECT, INSERT ON TABLE
     public.geofences,
     public.vehicles,

@@ -25,9 +25,11 @@ import (
 	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/vehicle"
 	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/violation"
 	websockethub "github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/internal/websocket"
+	"github.com/yashuyouwaraj/geofencing-real-time-alert-system/backend/migrations"
 )
 
 const requestStartedAtKey = "request_started_at"
+const schemaMigrationTimeout = 2 * time.Minute
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -51,6 +53,13 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("connect to database: %w", err)
 	}
 	defer pool.Close()
+
+	migrationCtx, cancelMigrations := context.WithTimeout(context.Background(), schemaMigrationTimeout)
+	err = migrations.Run(migrationCtx, pool, logger)
+	cancelMigrations()
+	if err != nil {
+		return fmt.Errorf("run database migrations: %w", err)
+	}
 
 	sessionRepository := repository.NewSessionRepository(pool)
 	sessionCheckCtx, cancelSessionCheck := context.WithTimeout(context.Background(), 5*time.Second)

@@ -11,7 +11,9 @@ setup scripts into PostgreSQL's `/docker-entrypoint-initdb.d` directory. On an
 empty data directory the scripts run once, in this order: PostGIS, application
 schema, restricted runtime role and base grants, the `alert_rules.status`
 column-only UPDATE grant, authentication sessions, password setup and enabling
-the role's login, then the `vehicles.status` column-only UPDATE grant.
+the role's login, then the `vehicles.status` column-only UPDATE grant. The
+runtime role receives `CREATE` on `public` so the backend can create the
+migration ledger and apply future schema changes.
 `POSTGRES_ADMIN_USER=mapup` is the recommended initialization/admin setting
 and must not be `mapup_app`. Compose passes it to the image as `POSTGRES_USER`;
 any legacy host `.env` setting named `POSTGRES_USER` is ignored. The backend
@@ -25,34 +27,53 @@ existing-volume guidance.
 
 The official image runs these scripts only when initializing an empty data
 directory. Starting Compose against an existing volume does not rerun
-initialization. The backend launcher checks for `public.auth_sessions` and
-applies migration 004 through the Compose administrator connection when it is
-missing. The Compose `vehicle-status-migration` service checks the `mapup_app`
-column-level UPDATE permission on `vehicles.status` and applies migration 005
-through the administrator connection if needed. It runs before the backend
-starts in both Compose and backend-launcher workflows. Other unapplied
-migrations on existing volumes must still be reviewed and applied manually.
-The Compose `app-password-sync` service
-does synchronize the `mapup_app` password from `POSTGRES_APP_PASSWORD` on
-every startup, before the backend starts; it requires `POSTGRES_PASSWORD` to
-remain valid for the existing administrative account. Do not remove the volume
-to resolve an application credential mismatch. To update an existing database
-schema, inspect which numbered migrations have already run and apply only
-unapplied files administratively, for example:
+initialization. On every backend startup, the Go migration runner executes
+before schema-dependent checks and before the HTTP listener opens. It creates
+`public.schema_migrations`, records filenames and SHA-256 checksums, and
+applies pending files under a transaction-scoped advisory lock in one
+transaction. Concurrent backend instances serialize on that lock. A failure
+rolls back the transaction, logs the migration filename and database error,
+and prevents the server from starting. Modified SQL for an already-recorded
+migration is rejected; create a new numbered migration instead.
 
-```powershell
-Get-Content -Raw backend\migrations\002_application_schema.sql |
-  docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U mapup -d geofencing
-```
+Existing databases created before the ledger existed are adopted only when
+their schema proves the migration is complete: migration 001 checks PostGIS;
+002 requires all seven application tables and all twelve named indexes; 003
+and 005 check their column-level grants; 004 checks the auth-session table,
+index, and both functions. Incomplete schemas are not marked applied. The
+runner attempts the migration and fails closed if existing objects conflict;
+it never resets application tables or data.
 
-Use the administrative role for migrations, not the application runtime role.
-There is no migration-version table; determine applied migrations from the
-objects and grants they create. The backend launcher’s automatic checks are
-specific to the local Compose database and are not a production migration
-runner. For the Render-to-Neon backup, restore, PostGIS, and verification
-procedure, follow the guarded runbook in the repository [SETUP.md](../../SETUP.md).
-The full database dump should carry the existing schema and data; do not
-reapply non-idempotent schema migrations over restored objects.
+All current migrations are transaction-safe. Migration 004 has explicit
+`BEGIN`/`COMMIT` for the PostgreSQL image's initialization path; the Go runner
+strips only those outer lines and executes its statements in the shared
+transaction. PostGIS must be installed/available and the `DATABASE_URL` role
+must have permission to enable it if it is missing. Otherwise startup fails
+with the migration name and the database error.
+
+`DATABASE_URL` must identify a migration-capable role. At minimum it needs
+`USAGE` and `CREATE` on `public`, the application table/function privileges
+listed below, and the ownership or grant option required to apply missing
+column-level status grants. The Compose role/password setup grants `CREATE`
+on `public`; it also re-applies that grant for existing Compose volumes before
+the backend starts. A hosted database administrator must provision equivalent
+privileges before deployment. Do not grant superuser to the runtime role.
+The Compose `app-password-sync` service synchronizes the `mapup_app` password
+from `POSTGRES_APP_PASSWORD` on each startup and requires
+`POSTGRES_PASSWORD` to remain valid for the existing administrative account.
+Do not remove the volume to resolve an application credential mismatch.
+
+To inspect an existing database, use the read-only schema checks below. For
+manual changes or new schema releases, back up the database first and apply
+reviewed migrations; see the guarded backup/restore and verification
+instructions in the repository [SETUP.md](../../SETUP.md).
+
+The startup runner uses the existing `DATABASE_URL`; ensure that role has the
+migration privileges described above in each deployment environment. The full
+Render-to-Neon backup/restore procedure is in [SETUP.md](../../SETUP.md).
+Restore does not replace automatic migration tracking: on first startup the
+runner adopts complete restored migration signatures and applies only missing
+schema.
 
 The Neon restore uses `pg_restore --no-acl`, so source ACLs are intentionally
 not copied. Recreate the runtime grants with
