@@ -46,6 +46,24 @@ Get-Content -Raw backend\migrations\002_application_schema.sql |
 ```
 
 Use the administrative role for migrations, not the application runtime role.
+There is no migration-version table; determine applied migrations from the
+objects and grants they create. The backend launcher’s automatic checks are
+specific to the local Compose database and are not a production migration
+runner. For the Render-to-Neon backup, restore, PostGIS, and verification
+procedure, follow the guarded runbook in the repository [SETUP.md](../../SETUP.md).
+The full database dump should carry the existing schema and data; do not
+reapply non-idempotent schema migrations over restored objects.
+
+The Neon restore uses `pg_restore --no-acl`, so source ACLs are intentionally
+not copied. Recreate the runtime grants with
+`docker/init/002z_create_app_role.sql` and migrations 003–005 as applicable.
+For the current schema, `mapup_app` needs SELECT/INSERT on geofences, vehicles,
+vehicle locations, alert rules, violations, and auth sessions; SELECT/INSERT/
+UPDATE on vehicle geofence states and alerts; UPDATE on the `status` columns
+of vehicles and alert rules; and EXECUTE on the auth-session functions. The
+current migrations define no sequences (IDs are text values using
+`gen_random_uuid()`), so no sequence grant is expected. Review any extra
+restored tables or sequences rather than granting privileges broadly.
 
 ## Coordinate convention
 
